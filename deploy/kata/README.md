@@ -480,8 +480,8 @@ captured per shape.
 Each Secret goes in with `alpha call put-secret` and the payload
 `{"name": "<name>", "app_ids": ["<the App id>"]}`, its value read from the file of its name; the
 guard's `inference-bearer` is the front's `caller-bearer`, `admin-bearer` lets its holder make
-and revoke the front's API keys, and the `database-url` of the broker and of the front are
-below. `admin-bearer` is made once, when its file is absent; its callers need that same value.
+and revoke the front's API keys, and the database Secrets of the broker (`database-url`) and of
+the front (`inference-database-url`) are below. `admin-bearer` is made once, when its file is absent; its callers need that same value.
 The model server has none.
 
 ```sh
@@ -504,7 +504,8 @@ cp caller-bearer inference-bearer &&
 ### The databases of the broker and the front
 
 Each App's login role and database on the trust-db, with a password sent on stdin, and its
-Secret `database-url` carrying that password; each applies its migrations when it starts. Run
+Secret carrying that password, named by the third argument of `db` (Secret names are unique per
+organization, so the two Apps use different names); each applies its migrations when it starts. Run
 `db` before Apply, while no App uses the role. A failed run leaves no password file behind; run
 `db` again, and it sets a new password on the role it already made. `db` is not a password
 rotation for a running App: it changes the password before the App can read the new Secret.
@@ -520,13 +521,14 @@ db() {
       printf '%s\n' '\gexec'
     } | kubectl -n alpha-trust-db exec -i postgres-0 -- psql -X -v ON_ERROR_STOP=1 -U postgres -d alpha &&
     printf "postgres://$1:%s@postgres.alpha-trust-db.svc:5432/$1?sslmode=require&channel_binding=require&require_auth=scram-sha-256" \
-      "$(cat "$1-db-password")" > database-url &&
-    put_secret database-url "$2"
+      "$(cat "$1-db-password")" > "$3" &&
+    put_secret "$3" "$2"
   rc=$?
-  rm -f "$1-db-password" database-url
+  rm -f "$1-db-password" "$3"
   return "$rc"
 }
-db alpha_broker "$BROKER_APP_ID" && db alpha_inference "$INFERENCE_APP_ID"
+db alpha_broker "$BROKER_APP_ID" database-url &&
+  db alpha_inference "$INFERENCE_APP_ID" inference-database-url
 ```
 
 ### Apply

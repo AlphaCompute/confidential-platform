@@ -74,10 +74,9 @@ async fn run() -> Result<(), Error> {
         app_id = identity.app_id,
         revision = &identity.compose_hash,
     );
-    let database_secret =
-        std::env::var("DATABASE_URL_SECRET").unwrap_or_else(|_| "database-url".to_owned());
-    let database_url = String::from_utf8(secret(&runtime, &database_secret).await?.to_vec())
-        .map_err(|_| Error::internal(format!("{database_secret} is not utf8")))?;
+    let database_url =
+        String::from_utf8(secret(&runtime, "inference-database-url").await?.to_vec())
+            .map_err(|_| Error::internal("inference-database-url is not utf8"))?;
     let pool = PgPoolOptions::new()
         .max_connections(8)
         .connect(&database_url)

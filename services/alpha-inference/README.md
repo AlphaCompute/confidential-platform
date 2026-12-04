@@ -11,12 +11,11 @@ The platform's inference front: an App of its own. A model listed in `MODEL_SERV
 | `UPSTREAM_URL` | RedPill's OpenAI-compatible base, `/v1` included, `https://` only (e.g. `https://api.redpill.ai/v1`) |
 | `PCCS_URL` | PCCS for DCAP collateral, fetched at most once a minute per model (`https://` only) |
 | `UPSTREAM_POLICY` | JSON of `alpha_attest::Policy` (`tcb_statuses`, `tolerated_advisories`) the report's quote must satisfy |
-| `DATABASE_URL_SECRET` | optional, default `database-url`: the name of the Secret that holds the Postgres URL; Secret names are unique per organization, so two Apps that need different URLs use different names |
 | `APP_CONCURRENCY_PER_ORG` | optional, default 4: completions the Apps of one organization may have in flight at once on this replica |
 
 The three `UPSTREAM_*`/`PCCS_*` variables are required only when some model in `MODELS` is not in `MODEL_SERVERS`.
 
-Secrets, released only to this App's Revision: `database-url` (the front's own Postgres database), `admin-bearer` (compared by SHA-256 digest on the key routes), `caller-bearer` (one bearer shared by callers without an API key, compared the same way) and, only when some model goes to RedPill, `redpill-api-key` (RedPill's own key; never sent to any other App, never released to a caller).
+Secrets, released only to this App's Revision: `inference-database-url` (the front's own Postgres database), `admin-bearer` (compared by SHA-256 digest on the key routes), `caller-bearer` (one bearer shared by callers without an API key, compared the same way) and, only when some model goes to RedPill, `redpill-api-key` (RedPill's own key; never sent to any other App, never released to a caller).
 
 ## API keys
 
