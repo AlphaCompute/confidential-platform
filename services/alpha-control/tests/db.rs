@@ -1256,6 +1256,10 @@ async fn an_approval_registers_its_revision_only_with_a_passkey_of_the_organizat
     )
     .await;
     let other = format!("sha256:{}", "0".repeat(64));
+    let edited = json!(format!(
+        "{}\n# edited\n",
+        stored["init_data"].as_str().unwrap()
+    ));
     for (bearer, body, expected) in [
         (
             "",
@@ -1271,6 +1275,11 @@ async fn an_approval_registers_its_revision_only_with_a_passkey_of_the_organizat
         (
             "",
             revision_of(&root, &root_id, &json!("other bytes"), &hash),
+            "malformed",
+        ),
+        (
+            "",
+            revision_of(&root, &root_id, &edited, &hash),
             "malformed",
         ),
     ] {
