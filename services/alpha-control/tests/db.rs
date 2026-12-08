@@ -1446,3 +1446,104 @@ async fn an_approval_registers_its_revision_only_with_a_passkey_of_the_organizat
     assert_eq!(code(&refused), json!("conflict"));
     assert_eq!(api.read_ticket(last).await["state"], "open");
 }
+
+#[tokio::test]
+async fn an_approval_revokes_its_predecessor_at_the_kms_once_the_replacement_is_registered() {
+    let Some(api) = Api::start(true).await else {
+        return;
+    };
+    let (org, deploy) = api.org(&["apps:read", "apps:write"]).await;
+    let (root_id, root) = rooted(&api, &org).await;
+    let (_, app) = api
+        .call(Method::PUT, "/v1/apps/board", &deploy, Value::Null)
+        .await;
+    let app_id = app["app_id"].as_str().unwrap().to_owned();
+    let catalog: Value = serde_json::from_str(CATALOG).unwrap();
+    let open = || async {
+        let (_, created) = api
+            .call(
+                Method::POST,
+                "/v1/apps/board/revisions",
+                &deploy,
+                json!({ "catalog": catalog }),
+            )
+            .await;
+        created
+    };
+    let created = open().await;
+    let hash = created["compose_hash"].as_str().unwrap().to_owned();
+    let state_of = |hash: String| {
+        let (api, deploy) = (&api, &deploy);
+        async move {
+            let (_, stored) = api
+                .call(
+                    Method::GET,
+                    &format!("/v1/apps/board/revisions/{hash}"),
+                    deploy,
+                    Value::Null,
+                )
+                .await;
+            stored
+        }
+    };
+    let sign = |context, payload: Value| {
+        json!(alpha_client::sign(context, payload, root_id.parse().unwrap(), &root).unwrap())
+    };
+
+    // The predecessor is the same init-data under a TOML comment: valid, with its own digest.
+    let stored = state_of(hash.clone()).await;
+    let init_data = format!("{}\n# previous\n", stored["init_data"].as_str().unwrap());
+    let previous = alpha_core::compose_hash(&init_data).to_string();
+    let (kms_url, _) = api.5.as_ref().unwrap();
+    let (status, registered) = send_kms(
+        kms_url,
+        "/v1/revisions",
+        sign(
+            alpha_core::context::REVISION,
+            json!({ "app_id": app_id, "init_data": init_data, "digest": previous }),
+        ),
+    )
+    .await;
+    assert_eq!(status, 200, "{registered}");
+    sqlx::query(
+        "insert into revisions (compose_hash, app_id, init_data, pod, shape, catalog, registered_at) \
+         select decode($1, 'hex'), app_id, $2, pod, shape, catalog, now() \
+         from revisions where app_id = $3::uuid",
+    )
+    .bind(previous.trim_start_matches("sha256:"))
+    .bind(&init_data)
+    .bind(&app_id)
+    .execute(&api.1)
+    .await
+    .unwrap();
+
+    let ticket = open().await["ticket"].as_str().unwrap().to_owned();
+    let relay = |op: &str| format!("/v1/tickets/{ticket}/kms/{op}");
+    let (status, body) = api
+        .call(
+            Method::POST,
+            &relay("revision"),
+            "",
+            sign(
+                alpha_core::context::REVISION,
+                json!({ "app_id": app_id, "init_data": stored["init_data"], "digest": hash }),
+            ),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = api
+        .call(
+            Method::POST,
+            &relay("revoke"),
+            "",
+            sign(
+                alpha_core::context::CONTROL,
+                json!({ "compose_hash": previous, "issued_at": alpha_kms::rfc3339(SystemTime::now()) }),
+            ),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(state_of(previous).await["state"], "revoked");
+    assert_eq!(state_of(hash).await["state"], "registered");
+    assert_eq!(api.read_ticket(&ticket).await["state"], "done");
+}
