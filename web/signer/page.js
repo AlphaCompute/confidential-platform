@@ -60,6 +60,7 @@ const MESSAGES = {
   sign_in: (email) => `Sign in as ${email} to claim this organization.`,
   sign_in_failed: "Sign-in did not complete. Try again.",
   not_owner: "That sign-in is not the owner of this organization. Sign in as the owner.",
+  no_resume: "This browser could not keep the new passkey in this tab. Finish in this tab without reloading.",
   no_storage: "This browser does not let the page keep the sign-in in this tab. Allow site data and try again.",
   root_statement: (email, org, id) =>
     `You, ${email}, are making this passkey the root key of ${org} (${id}).`,
@@ -237,7 +238,9 @@ function ticketRefusal(read, kind) {
   if (read.state === "expired") return MESSAGES.expired;
   if (read.state !== "open") return MESSAGES.closed;
   const expires = Date.parse(read.expires_at);
-  if (!Number.isFinite(expires) || expires <= Date.now()) return MESSAGES.expired;
+  const server = Date.parse(read.server_time);
+  if (!Number.isFinite(expires)) return MESSAGES.expired;
+  if (Number.isFinite(server) && expires <= server) return MESSAGES.expired;
   if (
     !UUID.test(read.org_id) ||
     typeof read.org_name !== "string" ||
@@ -438,11 +441,13 @@ function claimRefusal(read) {
 
 async function startClaim(view, ticket, note) {
   const { read, refusal } = await readTicket(view, ticket, "claim", claimRefusal);
-  if (refusal) return stop(refusal);
+  const kept = refusal === MESSAGES.closed && read.state === "done" ? loadSession(ticket) : null;
+  const finishing = Boolean(kept?.first?.key_id) && (!kept.root || Boolean(kept.second?.key_id));
+  if (refusal && !(finishing && typeof read.org_name === "string")) return stop(refusal);
   const ui = screen(
     el("p", read.rooted ? "Add a passkey to this organization" : "Claim this organization", "eyebrow"),
     el("h1", read.org_name),
-    el("p", `This link stays open until ${read.expires_at}.`),
+    el("p", finishing ? "This link is closed." : `This link stays open until ${read.expires_at}.`),
   );
   const c = { view, read, ticket, ui, session: loadSession(ticket) || {}, checked: new Set() };
   const s = c.session;
@@ -556,8 +561,8 @@ function offerFirst(c, note) {
   const options = createOptions(c.view, c.read.org_name, exclude);
   const next = (key) => {
     c.session = { ...c.session, first: key, root: !c.read.rooted };
-    saveSession(c);
-    return c.read.rooted ? offerAddApproval(c) : offerRoot(c);
+    const note = saveSession(c) ? undefined : MESSAGES.no_resume;
+    return c.read.rooted ? offerAddApproval(c, note) : offerRoot(c, note);
   };
   offer(c.ui, note, createButton("Create passkey", options, (n) => offerFirst(c, n), next));
 }
@@ -588,10 +593,9 @@ function offerRegistration(c, note, step) {
       return c.read.rooted ? stop(MESSAGES.root_unconfirmed) : offerSignIn(c, MESSAGES.not_owner);
     }
     if (reply.status !== 200) return step.retry(failure(reply));
-    const signed = receipt(c.view, reply, "key.register", registration, {
-      org_id: c.read.org_id,
-      public_key: step.key.spki,
-    });
+    const expected = { org_id: c.read.org_id };
+    if (step.op === "root") expected.public_key = step.key.spki;
+    const signed = receipt(c.view, reply, "key.register", registration, expected);
     if (typeof signed?.id !== "string") return step.retry(MESSAGES.not_confirmed);
     step.key.key_id = signed.id;
     saveSession(c);

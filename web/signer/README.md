@@ -95,7 +95,10 @@ their names change with their content. `platform.json` beside the page is the re
 document. Every response carries each line of `headers` verbatim; the policy there
 forbids framing, inline code, string evaluation and any other origin. `connect-src 'self'` holds
 only while the document's `api_origin` is the page's own origin; a host whose API lives on another
-origin adds it to `connect-src`, or every call fails as unavailable.
+origin adds it to `connect-src`, or every call fails as unavailable. The session and root calls
+also send a CORS preflight to that origin, which alpha-control does not answer; serve the page and
+the API from one origin, or have the API ingress allow the signer origin, the `GET`, `POST` and
+`OPTIONS` methods and the `Content-Type` and `Alpha-Claim-Session` headers.
 
 ## Tests
 
