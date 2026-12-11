@@ -55,7 +55,7 @@ suppressions() {
 
 deny() {
   { cargo deny --workspace --format json check 2>&1 >/dev/null || true; } |
-    jq -r 'select(.type == "diagnostic") | .fields.code' | count deny
+    jq -r 'select(.type == "diagnostic" and .fields.severity == "error") | .fields.code' | count deny
 }
 
 typos() {

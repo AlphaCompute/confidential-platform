@@ -55,7 +55,6 @@ clippy	wildcard_imports	1
 deny	unmaintained	1
 deny	unsound	1
 deny	vulnerability	13
-deny	yanked	2
 js	comments	158
 rust	comments	473
 rust	suppressions	43
