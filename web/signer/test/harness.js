@@ -680,7 +680,7 @@ function claimApi(options = {}) {
   const read = api.routes[`GET ${BASE}`];
   api.routes[`GET ${BASE}`] = () => {
     const answer = read();
-    if (answer.body && !api.rooted) answer.body.principal_id = null;
+    if (answer.body && !api.rooted && !api.read) answer.body.principal_id = null;
     return answer;
   };
   api.routes[`POST ${BASE}/session`] = (req) => {

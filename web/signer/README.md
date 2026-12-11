@@ -11,9 +11,9 @@ passkeys belong to the document's `signer.rp_id`, which is `sign.alphacompute.cc
 
 Every link carries one `alpha-control` ticket in its fragment, and a person who has a code instead
 types it on the bare page, which reads `GET /v1/tickets/by-code/{code}` (`{kind, ticket}`). The
-page reads `GET /v1/tickets/{ticket}`, which always answers `kind` (this page accepts `claim`), `state` (`open`, `done`, `declined` or `expired`), `expires_at`, `server_time`,
-`org_id`, `org_name` and `credentials` (`[{credential_id, key_id}]`, the organization's
-passkeys). It sends each signed body to `POST /v1/tickets/{ticket}/kms/{op}`, which relays it to
+page reads `GET /v1/tickets/{ticket}`, which always answers `kind` (this page accepts `claim`),
+`state` (`open`, `done`, `declined` or `expired`), `expires_at`, `server_time`, `org_id`,
+`org_name` and `credentials` (`[{credential_id, key_id}]`, the organization's passkeys). It sends each signed body to `POST /v1/tickets/{ticket}/kms/{op}`, which relays it to
 the KMS and returns the KMS's answer and receipt; the page accepts a step only when that receipt
 verifies. Errors are `{"error": {"code"}}`; `ticket_not_found`, `ticket_expired`, `ticket_closed`
 and `session_refused` are the service's, and any other code is the KMS's.
@@ -38,9 +38,12 @@ are making this passkey the root key of `<organization>`", sign the `org-root-ke
 it and relay it (`kms/root`). A key added to a rooted organization is signed by one of its
 passkeys and relayed as `kms/key`; the page offers a second passkey after a root, and checks each
 new passkey with a local assertion.
-A relay of `kms/root` is never sent twice to a rooted ticket: `alpha-control` records the step and
-refuses a repeat with `ticket_closed`. If the tab lost the reply, the next read lists the tab's
-passkey among `credentials`, and the page takes its `key_id` from there.
+`alpha-control` records the root step and refuses a repeated `kms/root` with `ticket_closed`, so the
+page never resends a root to a rooted ticket. If the tab lost the reply, Confirm reads the ticket
+again. When `credentials` lists the passkey of the tab, the page takes its `key_id` from there.
+Such a root has no KMS receipt, so the page shows no confirmation and offers no skip until the
+second passkey is registered and its receipt verifies. A rooted ticket that lists no passkey of
+the tab is the root of another key, and the page stops.
 
 ## Building
 

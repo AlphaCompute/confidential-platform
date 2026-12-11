@@ -491,56 +491,58 @@ test("a root claim makes no passkey until the owner's sign-in is bound to the ti
 });
 
 const UNCONFIRMED =
-  "This organization already has a root key, and this sign-in can no longer confirm it. Contact AlphaCompute.";
+  "This organization already has a root key that this browser did not create. Contact AlphaCompute.";
 
-async function lostRoot() {
+async function lostRoot(tamper) {
   const api = claimApi();
   const tab = seedOwner(memoryStorage(), api);
   const first = await loadPage({ routes: api.routes, sessionStorage: tab });
   await first.startClaim();
   await first.click("Create passkey");
   const honest = api.receiptFor;
-  api.receiptFor = () => undefined;
+  api.receiptFor = () => {
+    tamper?.(api);
+    return undefined;
+  };
   await first.click("Confirm with passkey");
   api.receiptFor = honest;
-  assert.ok(first.text().includes(NOT_CONFIRMED), first.text());
-  assert.equal(api.rooted, true);
-  return { api, tab, authenticator: first.authenticator };
+  return { api, tab, authenticator: first.authenticator, first };
 }
 
-test("a root whose answer was lost is confirmed from the credentials, without a second root", async () => {
-  const { api, tab, authenticator } = await lostRoot();
-  const reloaded = await loadPage({ routes: api.routes, sessionStorage: tab, authenticator });
-  await reloaded.startClaim();
-  assert.ok(reloaded.text().includes(YOURS), reloaded.text());
-  assert.ok(reloaded.buttons().includes(SECOND));
+test("a root whose answer was lost is confirmed from the credentials in the same tab, without a second root", async () => {
+  const { api, tab, authenticator, first } = await lostRoot();
+  assert.ok(first.text().includes(NOT_CONFIRMED), first.text());
+  assert.ok(first.buttons().includes(SECOND), first.buttons());
+  assert.ok(!first.buttons().includes("Confirm with passkey"));
+  assert.ok(!first.buttons().includes("Skip for now"));
+  assert.ok(!first.text().includes(YOURS), first.text());
   assert.deepEqual(api.registrations.map((r) => r.op), ["root"]);
 
-  const again = await loadPage({ routes: api.routes, sessionStorage: tab, authenticator });
-  await again.startClaim();
-  assert.ok(again.text().includes(YOURS), again.text());
+  const reloaded = await loadPage({ routes: api.routes, sessionStorage: tab, authenticator });
+  await reloaded.startClaim();
+  assert.ok(reloaded.buttons().includes(SECOND));
+  assert.ok(!reloaded.buttons().includes("Skip for now"));
+  assert.ok(!reloaded.text().includes(YOURS), reloaded.text());
 });
 
 test("a root whose answer was lost, and that another key holds, is never confirmed", async () => {
-  const { api, tab, authenticator } = await lostRoot();
-  api.credentials[0].credential_id = "another-passkey";
-  const reloaded = await loadPage({ routes: api.routes, sessionStorage: tab, authenticator });
-  await reloaded.startClaim();
-  assert.equal(reloaded.text(), UNCONFIRMED);
+  const { api, first } = await lostRoot((a) => {
+    a.credentials[0].credential_id = "another-passkey";
+  });
+  assert.equal(first.text(), UNCONFIRMED);
   assert.deepEqual(api.registrations.map((r) => r.op), ["root"]);
 });
 
 test("a root the KMS stored but alpha-control did not record is sent again", async () => {
-  const { api, tab, authenticator } = await lostRoot();
-  api.used.delete("root");
-  api.rooted = false;
-  api.credentials.length = 0;
-  const reloaded = await loadPage({ routes: api.routes, sessionStorage: tab, authenticator });
-  await reloaded.startClaim();
-  assert.deepEqual(reloaded.buttons(), ["Confirm with passkey"]);
-  await reloaded.click("Confirm with passkey");
+  const { api, first } = await lostRoot((a) => {
+    a.used.delete("root");
+    a.rooted = false;
+    a.credentials.length = 0;
+  });
+  assert.deepEqual(first.buttons(), ["Confirm with passkey"]);
+  await first.click("Confirm with passkey");
   assert.deepEqual(api.registrations.map((r) => r.op), ["root", "root"]);
-  assert.ok(reloaded.text().includes(YOURS), reloaded.text());
+  assert.ok(first.text().includes(YOURS), first.text());
 });
 
 test("a root another key holds stops, and a refused owner session asks to sign in again", async () => {

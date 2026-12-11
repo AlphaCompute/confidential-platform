@@ -60,7 +60,7 @@ deslop-please	long-file	1
 deslop-please	module-cycle	5
 deslop-please	shallow-module	1
 deslop-please	tangle	1
-js	comments	89
+js	comments	88
 rust	comments	473
 rust	suppressions	43
 rustc	missing_debug_implementations	80

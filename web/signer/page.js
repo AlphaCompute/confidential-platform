@@ -68,7 +68,7 @@ const MESSAGES = {
     `This passkey becomes a key of principal ${principal} in ${org}, approved by one of its passkeys.`,
   root_taken: "Your organization was claimed by another key. Do not continue. Contact AlphaCompute.",
   root_unconfirmed:
-    "This organization already has a root key, and this sign-in can no longer confirm it. Contact AlphaCompute.",
+    "This organization already has a root key that this browser did not create. Contact AlphaCompute.",
   yours: "This organization is yours.",
   added: "The new passkey is registered.",
   synced: "Synced passkey (backed up by your provider)",
@@ -461,8 +461,9 @@ async function startClaim(view, ticket, note) {
       const known = read.credentials.find((x) => x.credential_id === s.first.id);
       if (!known) return stop(MESSAGES.root_unconfirmed);
       s.first.key_id = known.key_id;
+      s.first.recovered = true;
       if (!saveSession(c)) return stop(MESSAGES.no_storage);
-      return rooted(c);
+      return rooted(c, note);
     }
     if (s.owner) return offerRoot(c, note);
   }
@@ -578,15 +579,16 @@ function offerFirst(c, note) {
 // passkeys asked, `keyIdFor` maps the one that answered to its KMS key id (undefined for the
 // root's self-signature), and `next` runs once the receipt verified.
 function offerRegistration(c, note, step) {
-  const signable = wasm_bindgen.signingDigest(step.context, JSON.stringify(step.payload));
-  const options = getOptions(c.view, signable.digest, step.allow);
   const sign = button(step.label, async () => {
+    const payload = step.payload();
+    const signable = wasm_bindgen.signingDigest(step.context, JSON.stringify(payload));
+    const options = getOptions(c.view, signable.digest, step.allow);
     const { credential, note } = await passkey("get", options);
     if (!credential) return step.retry(note);
     const keyId = step.keyIdFor(credential);
     if (keyId === null) return step.retry(MESSAGES.foreign_passkey);
     const registration = wasm_bindgen.canonicalJson(
-      JSON.stringify({ payload: step.payload, signature: signatureObject(credential, keyId) }),
+      JSON.stringify({ payload, signature: signatureObject(credential, keyId) }),
     );
     const body = `{"credential_id":${JSON.stringify(step.key.id)},"registration":${registration}}`;
     const owner = step.op === "root" ? { "Alpha-Claim-Session": c.session.owner.session } : {};
@@ -596,8 +598,7 @@ function offerRegistration(c, note, step) {
     if (step.op === "root" && code === "session_refused") {
       delete c.session.owner;
       saveSession(c);
-      // A rooted read names no owner to sign in as; only the session that rooted it can confirm.
-      return c.read.rooted ? stop(MESSAGES.root_unconfirmed) : offerSignIn(c, MESSAGES.not_owner);
+      return offerSignIn(c, MESSAGES.not_owner);
     }
     if (reply.status !== 200) return step.retry(failure(reply));
     const expected = { org_id: c.read.org_id };
@@ -617,13 +618,13 @@ function rootStep(orgId, principalId, key) {
     label: "Confirm with passkey",
     context: "org-root-key",
     op: "root",
-    payload: {
+    payload: () => ({
       org_id: orgId,
       principal_id: principalId,
       public_key: key.spki,
       label: "passkey-1",
       issued_at: issuedAt(),
-    },
+    }),
     key,
     allow: [key.id],
     keyIdFor: () => undefined,
@@ -633,7 +634,7 @@ function rootStep(orgId, principalId, key) {
 function offerRoot(c, note) {
   offerRegistration(c, note, {
     ...rootStep(c.read.org_id, principalOf(c), c.session.first),
-    retry: (n) => offerRoot(c, n),
+    retry: (n) => startClaim(c.view, c.ticket, n),
     next: () => rooted(c),
   });
 }
@@ -644,7 +645,7 @@ function offerAddApproval(c, note) {
     label: "Approve it with a passkey of this organization",
     context: "principal-key",
     op: "key",
-    payload: principalKey(c, s.first, "passkey-1"),
+    payload: () => principalKey(c, s.first, "passkey-1"),
     key: s.first,
     allow: c.read.credentials.map((x) => x.credential_id),
     keyIdFor: (credential) => keyIdOf(credential.rawId, c.read.credentials),
@@ -665,14 +666,15 @@ function describeKey(title, key) {
   ];
 }
 
-function rooted(c) {
+function rooted(c, note) {
   const s = c.session;
-  const facts = [el("p", MESSAGES.yours, "confirmed"), ...describeKey("Root passkey:", s.first)];
+  const facts = describeKey("Root passkey:", s.first);
+  if (!s.first.recovered || s.second?.key_id) facts.unshift(el("p", MESSAGES.yours, "confirmed"));
   if (s.second?.key_id) facts.push(...describeKey("Second passkey:", s.second));
   c.ui.facts.replaceChildren(...facts);
-  if (s.second?.key_id) return offerChecks(c, [s.first, s.second], MESSAGES.two_keys);
-  if (s.second) return offerSecondApproval(c);
-  return offerSecond(c);
+  if (s.second?.key_id) return offerChecks(c, [s.first, s.second], MESSAGES.two_keys, note);
+  if (s.second) return offerSecondApproval(c, note);
+  return offerSecond(c, note);
 }
 
 function added(c) {
@@ -702,11 +704,13 @@ function offerSecond(c, note) {
         return offerSecondApproval(c);
       },
     ),
-    button(
-      "Skip for now",
-      () => offer(c.ui, "", el("p", MESSAGES.one_key(c.read.expires_at), "warning")),
-      "secondary",
-    ),
+    s.first.recovered
+      ? ""
+      : button(
+          "Skip for now",
+          () => offer(c.ui, "", el("p", MESSAGES.one_key(c.read.expires_at), "warning")),
+          "secondary",
+        ),
   );
 }
 
@@ -716,7 +720,7 @@ function offerSecondApproval(c, note) {
     label: "Approve it with your first passkey",
     context: "principal-key",
     op: "key",
-    payload: principalKey(c, s.second, "passkey-2"),
+    payload: () => principalKey(c, s.second, "passkey-2"),
     key: s.second,
     allow: [s.first.id],
     keyIdFor: () => s.first.key_id,
@@ -823,6 +827,9 @@ function offerCode(view, note) {
     if (t?.kind !== "claim" || !TICKET.test(t.ticket)) return offerCode(view, MESSAGES.unavailable);
     history.replaceState(null, "", `./claim#${t.ticket}`);
     return startClaim(view, t.ticket);
+  });
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") go.click();
   });
   offer(ui, note, label, input, go);
 }

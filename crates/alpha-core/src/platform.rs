@@ -206,10 +206,12 @@ fn is_host(host: &str) -> bool {
                     .iter()
                     .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
         })
-        && host
-            .rsplit('.')
-            .next()
-            .is_some_and(|tld| tld.bytes().any(|b| b.is_ascii_lowercase()))
+        && host.rsplit('.').next().is_some_and(|tld| {
+            tld.bytes().any(|b| b.is_ascii_lowercase())
+                && !tld
+                    .strip_prefix("0x")
+                    .is_some_and(|h| h.bytes().all(|b| b.is_ascii_hexdigit()))
+        })
 }
 
 #[cfg(test)]
@@ -340,6 +342,7 @@ mod tests {
             ("https://ID.example/authorize", "signer"),
             ("https://id.example:8443:443/authorize", "signer"),
             ("https://id.example:443:443/authorize", "signer"),
+            ("https://id.0x7f/authorize", "signer"),
             ("https://id.example/authorize", ""),
         ] {
             assert!(oidc(endpoint, client).is_err(), "{endpoint:?} {client:?}");
