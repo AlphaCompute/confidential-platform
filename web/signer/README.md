@@ -1,6 +1,7 @@
 # signer page
 
-The page an organization opens to claim itself with passkeys.
+The page an organization opens to claim itself with passkeys, to approve or decline a launch, and
+to revoke a Revision.
 It runs `alpha-channel` as wasm, verifies the release-signed platform document with the key
 compiled into that wasm, and signs only what it has verified itself. It is static: plain
 JavaScript in classic scripts, one stylesheet, one font and the wasm, with no host name inside, so the same
@@ -11,7 +12,7 @@ passkeys belong to the document's `signer.rp_id`, which is `sign.alphacompute.cc
 
 Every link carries one `alpha-control` ticket in its fragment, and a person who has a code instead
 types it on the bare page, which reads `GET /v1/tickets/by-code/{code}` (`{kind, ticket}`). The
-page reads `GET /v1/tickets/{ticket}`, which always answers `kind` (this page accepts `claim`), `state` (`open`, `done`, `declined` or `expired`), `expires_at`, `server_time`,
+page reads `GET /v1/tickets/{ticket}`, which always answers `kind` (`claim`, `approve` or `revoke`; a page opened for one kind refuses a ticket of another), `state` (`open`, `done`, `declined` or `expired`), `expires_at`, `server_time`,
 `org_id`, `org_name` and `credentials` (`[{credential_id, key_id}]`, the organization's
 passkeys). It sends each signed body to `POST /v1/tickets/{ticket}/kms/{op}`, which relays it to
 the KMS and returns the KMS's answer and receipt; the page accepts a step only when that receipt
@@ -41,6 +42,32 @@ new passkey with a local assertion.
 A relay of `kms/root` is never sent twice to a rooted ticket: `alpha-control` records the step and
 refuses a repeat with `ticket_closed`. If the tab lost the reply, the next read lists the tab's
 passkey among `credentials`, and the page takes its `key_id` from there.
+
+## Approve
+
+An `approve` ticket adds `app_id`, `slug`, `title`, `compose_hash`, `catalog_template_sha256`,
+`secrets` (`[{name, set: true}]`, the Secrets the relay already put) and `predecessor`
+(`{compose_hash, revision}` of the App's registered Revision that this one replaces, or `null`). The
+page fetches the catalog entry `catalog/<64 hex>.json` next to itself, verifies it under the
+`catalog_key` of the platform document, renders it for the ticket's App and slug in wasm, and
+refuses unless the init-data hashes to `compose_hash`. It shows the full image references, the
+published ports, volumes, Secrets and network openings, and, when there is a predecessor, what the
+new Revision adds or changes against it, parsed from predecessor bytes that hash to the
+predecessor's `compose_hash`.
+
+Each step is signed by a passkey of the organization and relayed: a `secret` for each Secret the
+person fills in (preceded by `kms/channel`, which opens the sealed channel to a KMS node), then
+`revision`, which registers the ticket's Revision, then `revoke` of the predecessor unless the
+person ticks "keep". The relay takes a `revoke` only for the predecessor and only after the
+Revision is registered. The page says "Approved" only after the receipts of the registration, and of
+the predecessor's revocation when it is asked, verify. A ticket whose predecessor is kept stays open
+until it expires. `POST /v1/tickets/{ticket}/decline` closes a ticket before its Revision is registered.
+
+## Revoke
+
+A `revoke` ticket adds `app_id`, `title` and `revisions`, the one Revision to revoke. The page
+signs `{compose_hash, issued_at}` under the `control` context, relays it as `kms/revoke`, and says
+"Revoked" once the receipt verifies.
 
 ## Building
 
@@ -84,15 +111,16 @@ toolchain in `rust-toolchain.toml`, as CI does, to compare with a published `bun
 
 ## Serving
 
-The page lives at `<origin>/claim#<ticket>` and, for a typed code, `<origin>/`; a host may put
-both under one path prefix, such as `/sign/`. Both serve the same `index.html`, which picks its mode
+The page lives at `<origin>/claim#<ticket>`, `<origin>/approve#<ticket>`, `<origin>/revoke#<ticket>`
+and, for a typed code, `<origin>/`; a host may put them under one path prefix, such as `/sign/`.
+All serve the same `index.html`, which picks its mode
 from the last path segment; the ticket stays in
 the fragment, so it never reaches a server. The identity provider sends an owner back to
 `<origin><prefix>/claim` (`<origin>/claim` without a prefix, `<origin>/sign/claim` under `/sign/`),
 so that URL is the OIDC client's redirect URI. The assets are served next to the page, with
 the types `text/javascript`, `application/wasm`, `text/css` and `font/woff2`, and may be cached forever because
 their names change with their content. `platform.json` beside the page is the release-signed platform
-document. Every response carries each line of `headers` verbatim; the policy there
+document, and `catalog/<64 hex>.json` serves each catalog entry under the SHA-256 of its template. Every response carries each line of `headers` verbatim; the policy there
 forbids framing, inline code, string evaluation and any other origin. `connect-src 'self'` holds
 only while the document's `api_origin` is the page's own origin; a host whose API lives on another
 origin adds it to `connect-src`, or every call fails as unavailable. The session and root calls
