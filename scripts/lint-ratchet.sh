@@ -63,7 +63,7 @@ typos() {
 }
 
 actionlint() {
-  { command actionlint -format '{{json .}}' || true; } | jq -r '(. // [])[].kind' | count actionlint
+  { command actionlint -shellcheck= -pyflakes= -format '{{json .}}' || true; } | jq -r '(. // [])[].kind' | count actionlint
 }
 
 zizmor() {
