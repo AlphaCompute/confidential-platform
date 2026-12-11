@@ -1,7 +1,7 @@
-biome	complexity/useOptionalChain	5
+biome	complexity/useOptionalChain	1
 biome	correctness/noUnusedVariables	1
 biome	suspicious/noAssignInExpressions	4
-biome	suspicious/noRedundantUseStrict	7
+biome	suspicious/noRedundantUseStrict	5
 clippy	allow_attributes	7
 clippy	allow_attributes_without_reason	56
 clippy	as_conversions	42
@@ -60,7 +60,7 @@ deslop-please	long-file	1
 deslop-please	module-cycle	5
 deslop-please	shallow-module	1
 deslop-please	tangle	1
-js	comments	158
+js	comments	89
 rust	comments	473
 rust	suppressions	43
 rustc	missing_debug_implementations	80
