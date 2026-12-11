@@ -364,7 +364,7 @@ function deniedStorage() {
 }
 
 // options: routes {"METHOD /path": (req) => {status, body, headers}}, authenticator, platform
-// (text, Error or null), origin, path, hash, framed,
+// (text, Error or null), catalog {"<hex>.json": text}, origin, path, hash, framed,
 // noPasskeys, localStorage, sessionStorage, now.
 async function loadPage(options = {}) {
   const b = bundle();
@@ -413,6 +413,12 @@ async function loadPage(options = {}) {
       if (p === undefined || p === null) return new Response("not found", { status: 404 });
       if (p instanceof Error) throw new TypeError("network");
       return new Response(p, { status: 200 });
+    }
+    if (url.startsWith("./catalog/")) {
+      const text = (options.catalog || {})[url.slice("./catalog/".length)];
+      return text === undefined
+        ? new Response("not found", { status: 404 })
+        : new Response(text, { status: 200 });
     }
     if (url.startsWith(`${ORIGIN}/`)) {
       const pathname = url.slice(ORIGIN.length);
@@ -586,7 +592,7 @@ async function loadPage(options = {}) {
     },
     async startApproval(ticket = TICKET, view = testView()) {
       await page.init();
-      await page.call("startApproval", view.view, view.viewText, ticket);
+      await page.call("startApproval", view.view, ticket);
     },
     async startRevocation(ticket = TICKET, view = testView()) {
       await page.init();
@@ -719,6 +725,110 @@ function seedOwner(tab, api) {
   return tab;
 }
 
+function unsigned(api, body) {
+  const known = api.credentials.some((c) => c.key_id === body.signature?.key_id);
+  return known ? null : failed(403, "forbidden");
+}
+
+// A step of an approve or revoke ticket, as the relay records it: each runs once, `check` refuses
+// a body that names anything but the ticket's own App, Revision or predecessor, and a refused
+// step records nothing. `api.reply[op]` may answer instead of the KMS.
+function relayStep(api, op, tag, check, answer) {
+  return (req) => {
+    const body = JSON.parse(req.body);
+    const refusal = check(body.payload);
+    if (refusal) return refusal;
+    if (api.used.has(tag(body.payload))) return failed(409, "ticket_closed");
+    const foreign = unsigned(api, body);
+    if (foreign) return foreign;
+    api.sent[op].push({ text: req.body, body });
+    const reply = api.reply[op] && api.reply[op](req.body);
+    if (reply) return reply;
+    const response = answer(body.payload);
+    api.used.add(tag(body.payload));
+    const predecessor = api.predecessor?.compose_hash;
+    if (api.kind === "revoke" ? api.used.has(`revoke:${api.revisions[0]}`) : api.used.has("revision") && (!predecessor || api.used.has(`revoke:${predecessor}`))) {
+      api.state = "done";
+    }
+    return {
+      status: 200,
+      body: { ...response, receipt: api.receipt[op](req.body, response) },
+    };
+  };
+}
+
+const revokeResponse = (payload) => ({ compose_hash: payload.compose_hash, revoked_at: RECEIPT_TIME });
+
+// An approve ticket, with the KMS behind it. Receipts come from `api.receipt`, which a test may
+// replace. The relay takes the ticket's Revision and only its predecessor's revocation, and
+// the predecessor's only after the Revision.
+function approvalApi(options = {}) {
+  const api = ticketApi("approve", options, {
+    app_id: options.app_id,
+    slug: options.slug,
+    title: "Production",
+    compose_hash: options.compose_hash,
+    catalog_template_sha256: options.catalog_template_sha256,
+    predecessor: options.predecessor || null,
+    secrets: [],
+    used: new Set(),
+    sent: { revision: [], revoke: [] },
+    reply: {},
+    receipt: {
+      revision: (text, response) => mintReceipt("revision.register", text, response),
+      revoke: (text, response) => mintReceipt("revision.revoke", text, response),
+    },
+  }, ["app_id", "slug", "title", "compose_hash", "catalog_template_sha256", "predecessor", "secrets"]);
+  api.routes[`POST ${BASE}/decline`] = () => {
+    if (api.state !== "open") return failed(409, "ticket_closed");
+    api.state = "declined";
+    return { status: 200, body: {} };
+  };
+  api.routes[`POST ${BASE}/kms/revision`] = relayStep(
+    api,
+    "revision",
+    () => "revision",
+    (p) =>
+      p.app_id === api.app_id && p.digest === api.compose_hash ? null : failed(400, "malformed"),
+    (p) => ({ compose_hash: p.digest, app_id: p.app_id, org_id: api.org_id, created_at: RECEIPT_TIME }),
+  );
+  api.routes[`POST ${BASE}/kms/revoke`] = relayStep(
+    api,
+    "revoke",
+    (p) => `revoke:${p.compose_hash}`,
+    (p) =>
+      p.compose_hash !== api.predecessor?.compose_hash
+        ? failed(403, "forbidden")
+        : api.used.has("revision")
+          ? null
+          : failed(409, "conflict"),
+    revokeResponse,
+  );
+  return api;
+}
+
+// A revoke ticket for one Revision, with the KMS behind it.
+function revocationApi(options = {}) {
+  const hash = `sha256:${sha256("one").toString("hex")}`;
+  const api = ticketApi("revoke", options, {
+    app_id: crypto.randomUUID(),
+    title: "Production",
+    revisions: options.revisions || [hash],
+    used: new Set(),
+    sent: { revoke: [] },
+    reply: {},
+    receipt: { revoke: (text, response) => mintReceipt("revision.revoke", text, response) },
+  }, ["app_id", "title", "revisions"]);
+  api.routes[`POST ${BASE}/kms/revoke`] = relayStep(
+    api,
+    "revoke",
+    (p) => `revoke:${p.compose_hash}`,
+    (p) => (p.compose_hash === api.revisions[0] ? null : failed(403, "forbidden")),
+    revokeResponse,
+  );
+  return api;
+}
+
 const NOT_CONFIRMED = "Not confirmed by the KMS.";
 // Values made inside the page's context have that context's prototypes.
 const plain = (value) => JSON.parse(JSON.stringify(value));
@@ -732,6 +842,7 @@ module.exports = {
   TICKET,
   SoftwareAuthenticator,
   b64u,
+  approvalApi,
   claimApi,
   contextDigest,
   deniedStorage,
@@ -741,6 +852,7 @@ module.exports = {
   loadPage,
   memoryStorage,
   mintReceipt,
+  revocationApi,
   seedOwner,
   sha256,
   testView,
