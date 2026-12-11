@@ -32,7 +32,7 @@ Only then open the pull request against `main`.
 
 ## Commits and pull request text
 
-- Every commit subject and every pull request title follows
+- Every commit subject other than a merge commit's, and every pull request title, follows
   [Conventional Commits 1.0.0](https://www.conventionalcommits.org/en/v1.0.0/):
   `type(scope)!: description`. Types: `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`,
   `build`, `ci`, `chore`, `revert`. The scope is optional and names the crate or service without
