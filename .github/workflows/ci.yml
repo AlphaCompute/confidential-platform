@@ -158,3 +158,17 @@ jobs:
             echo "no service crate yet; skipping"
           fi
       - run: cargo test --workspace
+
+  lints:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-deny@0.22.3,typos@1.53.0,zizmor@1.33.1,actionlint@1.7.12,biome@2.6.10
+      - run: scripts/lint-ratchet.sh
