@@ -490,7 +490,10 @@ test("a root claim makes no passkey until the owner's sign-in is bound to the ti
   assert.equal(root.headers["Alpha-Claim-Session"], api.owner_session);
 });
 
-test("a root whose answer was lost is confirmed again, never added as a second key", async () => {
+const UNCONFIRMED =
+  "This organization already has a root key, and this sign-in can no longer confirm it. Contact AlphaCompute.";
+
+async function lostRoot() {
   const api = claimApi();
   const tab = seedOwner(memoryStorage(), api);
   const first = await loadPage({ routes: api.routes, sessionStorage: tab });
@@ -499,23 +502,44 @@ test("a root whose answer was lost is confirmed again, never added as a second k
   const honest = api.receiptFor;
   api.receiptFor = () => undefined;
   await first.click("Confirm with passkey");
+  api.receiptFor = honest;
   assert.ok(first.text().includes(NOT_CONFIRMED), first.text());
   assert.equal(api.rooted, true);
+  return { api, tab, authenticator: first.authenticator };
+}
 
-  const expired = await loadPage({ routes: api.routes, sessionStorage: memoryStorage(Object.fromEntries(tab.data)), authenticator: first.authenticator });
-  await expired.startClaim();
-  const session = api.owner_session;
-  api.owner_session = "expired";
-  await expired.click("Confirm with passkey");
-  assert.equal(expired.text(), "This organization already has a root key, and this sign-in can no longer confirm it. Contact AlphaCompute.");
-  api.owner_session = session;
+test("a root whose answer was lost is confirmed from the credentials, without a second root", async () => {
+  const { api, tab, authenticator } = await lostRoot();
+  const reloaded = await loadPage({ routes: api.routes, sessionStorage: tab, authenticator });
+  await reloaded.startClaim();
+  assert.ok(reloaded.text().includes(YOURS), reloaded.text());
+  assert.ok(reloaded.buttons().includes(SECOND));
+  assert.deepEqual(api.registrations.map((r) => r.op), ["root"]);
 
-  api.receiptFor = honest;
-  const reloaded = await loadPage({ routes: api.routes, sessionStorage: tab, authenticator: first.authenticator });
+  const again = await loadPage({ routes: api.routes, sessionStorage: tab, authenticator });
+  await again.startClaim();
+  assert.ok(again.text().includes(YOURS), again.text());
+});
+
+test("a root whose answer was lost, and that another key holds, is never confirmed", async () => {
+  const { api, tab, authenticator } = await lostRoot();
+  api.credentials[0].credential_id = "another-passkey";
+  const reloaded = await loadPage({ routes: api.routes, sessionStorage: tab, authenticator });
+  await reloaded.startClaim();
+  assert.equal(reloaded.text(), UNCONFIRMED);
+  assert.deepEqual(api.registrations.map((r) => r.op), ["root"]);
+});
+
+test("a root the KMS stored but alpha-control did not record is sent again", async () => {
+  const { api, tab, authenticator } = await lostRoot();
+  api.used.delete("root");
+  api.rooted = false;
+  api.credentials.length = 0;
+  const reloaded = await loadPage({ routes: api.routes, sessionStorage: tab, authenticator });
   await reloaded.startClaim();
   assert.deepEqual(reloaded.buttons(), ["Confirm with passkey"]);
   await reloaded.click("Confirm with passkey");
-  assert.deepEqual(api.registrations.map((r) => r.op), ["root", "root", "root"]);
+  assert.deepEqual(api.registrations.map((r) => r.op), ["root", "root"]);
   assert.ok(reloaded.text().includes(YOURS), reloaded.text());
 });
 

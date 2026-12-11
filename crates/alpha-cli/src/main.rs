@@ -324,19 +324,24 @@ enum CocoCommand {
         /// The device certificate chain in PEM, leaf first, as NVML returns it.
         #[arg(long)]
         certificate_chain: PathBuf,
-        /// The XML of `NV_GPU_CC_DRIVER_<chip>_<driver version>` from NVIDIA's RIM service.
+        /// The XML of `NV_GPU_CC_DRIVER_<chip>_<driver version>` from NVIDIA's RIM service, or of
+        /// `NV_GPU_DRIVER_GH100_<driver version>` for a Hopper.
         #[arg(long)]
         driver_rim: PathBuf,
         /// The XML of `NV_GPU_VBIOS_<project>_<project SKU>_<chip SKU>_<VBIOS version>`.
         #[arg(long)]
         vbios_rim: PathBuf,
+        /// Prints a reference for a GPU in protected-PCIe mode, although nothing attests its
+        /// NVSwitches or checks its switch PDIs against them.
+        #[arg(long)]
+        accept_unattested_nvswitch: bool,
     },
 }
 
 #[derive(Subcommand)]
 enum CatalogCommand {
-    /// Tenant YAML → template (the compose for the nil App id) → signed entry, written as
-    /// `<template hash hex>.json`.
+    /// The Pod `alpha coco render --app-id 00000000-0000-0000-0000-000000000000` wrote → signed
+    /// entry, written as `<template hash hex>.json`.
     Sign {
         #[arg(long)]
         id: String,
@@ -349,8 +354,7 @@ enum CatalogCommand {
         key: PathBuf,
         #[arg(long, default_value = ".")]
         out_dir: PathBuf,
-        /// The spec `alpha deploy` reads; its `app_id` is ignored.
-        app: PathBuf,
+        pod: PathBuf,
     },
 }
 
@@ -725,6 +729,7 @@ async fn run(cli: Cli) -> Result<Value, Exit> {
                     certificate_chain,
                     driver_rim,
                     vbios_rim,
+                    accept_unattested_nvswitch,
                 },
         } => {
             let evidence = alpha_attest::GpuEvidence {
@@ -736,8 +741,14 @@ async fn run(cli: Cli) -> Result<Value, Exit> {
                 &read_file(&driver_rim)?,
                 &read_file(&vbios_rim)?,
                 SystemTime::now(),
+                accept_unattested_nvswitch,
             )
             .map_err(|e| e.to_string())?;
+            if accept_unattested_nvswitch && reference.feature_flag == 2 {
+                eprintln!(
+                    "warning: protected-PCIe mode; NVSwitch evidence and the switch PDI cross-check are not verified, so NVLink traffic between GPUs is not protected"
+                );
+            }
             let http = alpha_client::http()
                 .build()
                 .map_err(|e| format!("http client: {e}"))?;
@@ -762,12 +773,13 @@ async fn run(cli: Cli) -> Result<Value, Exit> {
                     title,
                     key,
                     out_dir,
-                    app,
+                    pod,
                 },
         } => {
-            let spec = read_spec(&app)?;
+            let rendered = fs::read_to_string(&pod)
+                .map_err(|e| Exit::Usage(format!("{}: {e}", pod.display())))?;
             let key = read_ed25519(&key)?;
-            let file = alpha_cli::catalog::sign(spec, &id, &version, &title, &key)?;
+            let file = alpha_cli::catalog::sign(&rendered, &id, &version, &title, &key)?;
             let path = out_dir.join(alpha_cli::catalog::file_name(&file));
             fs::write(&path, alpha_cli::catalog::file_bytes(&file)?)
                 .map_err(|e| Exit::Refused(format!("{}: {e}", path.display())))?;
@@ -984,7 +996,7 @@ mod tests {
     fn catalog_sign_takes_its_flags() {
         let sign = |flags: &[&str]| {
             let args = ["alpha", "catalog", "sign"];
-            Cli::try_parse_from(args.iter().chain(flags).chain(&["app.yaml"])).is_ok()
+            Cli::try_parse_from(args.iter().chain(flags).chain(&["pod.yaml"])).is_ok()
         };
         let all = [
             "--id",

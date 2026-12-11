@@ -46,17 +46,17 @@ serve() {
   python3 "$here/serve.py" "$1" "$port" "$platform" >/dev/null 2>&1 &
   pids="$pids $!"
   tries=0
-  until curl -s -o /dev/null "http://127.0.0.1:$port/sign/approve"; do
+  until curl -s -o /dev/null "http://127.0.0.1:$port/sign/claim"; do
     tries=$((tries + 1))
     [ "$tries" -lt 50 ] || fail "the server on $port did not start"
     sleep 0.1
   done
 }
 
-# Writes the DOM of /sign/approve#<ticket>, once the page has run, to <file>.
+# Writes the DOM of /sign/claim#<ticket>, once the page has run, to <file>.
 render() {
   profile=$(mktemp -d "$tmp/profile.XXXXXX")
-  python3 "$here/render.py" "$chrome" "$profile" "http://127.0.0.1:$1/sign/approve#$ticket" > "$2"
+  python3 "$here/render.py" "$chrome" "$profile" "http://127.0.0.1:$1/sign/claim#$ticket" > "$2"
 }
 
 # Requires every line of the bundle's headers file, and <type>, on the reply to HEAD <path>.
@@ -71,13 +71,11 @@ has_headers() {
 
 serve "$dist"
 wasm=$(cd "$dist" && ls alpha_channel_bg-*.wasm)
-has_headers "$port" /sign/approve 200 "text/html; charset=utf-8"
 has_headers "$port" /sign/claim 200 "text/html; charset=utf-8"
-has_headers "$port" /sign/revoke 200 "text/html; charset=utf-8"
 has_headers "$port" "/sign/$wasm" 200 application/wasm
 font=$(cd "$dist" && ls public_sans-*.woff2)
 has_headers "$port" "/sign/$font" 200 font/woff2
-has_headers "$port" /sign/ 404 ""
+has_headers "$port" /sign/ 200 "text/html; charset=utf-8"
 has_headers "$port" /sign/nope.js 404 ""
 
 render "$port" "$tmp/good.html"

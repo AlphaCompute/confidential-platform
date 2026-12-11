@@ -2,10 +2,9 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const crypto = require("node:crypto");
 const {
   TICKET,
-  approvalApi,
+  claimApi,
   deniedStorage,
   loadPage,
   memoryStorage,
@@ -27,7 +26,7 @@ const NOT_SIGNER = "This page is not served from an AlphaCompute signer address.
 const BAD_LINK = "This link is not valid.";
 
 async function booted(options) {
-  const page = await loadPage({ path: "/sign/approve", platform: PLATFORM, ...options });
+  const page = await loadPage({ path: "/sign/claim", platform: PLATFORM, ...options });
   await page.boot();
   return page;
 }
@@ -99,26 +98,26 @@ test("a link with another path or a malformed ticket is not valid", async () => 
     assert.equal(page.text(), BAD_LINK, JSON.stringify(options));
     assert.ok(!page.fetches.some((f) => f.url === "./platform.json"), JSON.stringify(options));
   }
-  for (const path of ["/sign/claim", "/sign/revoke"]) {
-    const page = await booted({ path });
+  for (const path of ["/sign/claim", "/sign/"]) {
+    const page = await booted({ path, hash: "" });
     assert.equal(page.text(), NOT_SIGNER, path);
   }
 });
 
 test("a typed code opens the ticket it stands for", async () => {
-  const api = approvalApi({ app_id: crypto.randomUUID(), revision: "x" });
+  const api = claimApi();
   api.routes["GET /v1/tickets/by-code/7K3MQ2ZX"] = () => ({
     status: 200,
-    body: { kind: "approve", ticket: TICKET },
+    body: { kind: "claim", ticket: TICKET },
   });
   const page = await loadPage({ routes: api.routes, path: "/", hash: "" });
   await page.init();
-  page.call("offerCode", testView());
+  page.call("offerCode", testView().view);
   page.find((n) => n.id === "code").value = "7k3m-q2zl";
   await page.click("Continue");
   assert.ok(page.text().includes("Enter the 8 characters of your code."), page.text());
   page.find((n) => n.id === "code").value = "7k3m-q2zx";
   await page.click("Continue");
-  assert.deepEqual(page.replaced, [`./approve#${TICKET}`]);
+  assert.deepEqual(page.replaced, [`./claim#${TICKET}`]);
   assert.ok(page.fetches.some((f) => f.url.endsWith(`/v1/tickets/${TICKET}`)));
 });

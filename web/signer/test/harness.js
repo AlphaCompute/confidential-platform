@@ -118,18 +118,6 @@ function mintReceipt(route, requestText, response, options = {}) {
   };
 }
 
-// The catalog test key: Ed25519 from the seed of 32 bytes 11, as the CLI's catalog tests use.
-const CATALOG_KEY = crypto.createPrivateKey({
-  key: Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), Buffer.alloc(32, 11)]),
-  format: "der",
-  type: "pkcs8",
-});
-
-// A catalog file whose entry the catalog test key signs.
-function catalogFile(entry, template) {
-  const signature = crypto.sign(null, contextDigest("alphacompute/catalog/v1", jcs(entry)), CATALOG_KEY);
-  return JSON.stringify({ entry, signature: { algorithm: "ed25519", signature: b64u(signature) }, template });
-}
 
 function testView() {
   const catalog = JSON.parse(testdata("catalog/expected.json"));
@@ -376,7 +364,7 @@ function deniedStorage() {
 }
 
 // options: routes {"METHOD /path": (req) => {status, body, headers}}, authenticator, platform
-// (text, Error or null), catalog {"<hex>.json": text}, origin, path, hash, framed,
+// (text, Error or null), origin, path, hash, framed,
 // noPasskeys, localStorage, sessionStorage, now.
 async function loadPage(options = {}) {
   const b = bundle();
@@ -425,12 +413,6 @@ async function loadPage(options = {}) {
       if (p === undefined || p === null) return new Response("not found", { status: 404 });
       if (p instanceof Error) throw new TypeError("network");
       return new Response(p, { status: 200 });
-    }
-    if (url.startsWith("./catalog/")) {
-      const text = (options.catalog || {})[url.slice("./catalog/".length)];
-      return text === undefined
-        ? new Response("not found", { status: 404 })
-        : new Response(text, { status: 200 });
     }
     if (url.startsWith(`${ORIGIN}/`)) {
       const pathname = url.slice(ORIGIN.length);
@@ -690,6 +672,7 @@ function claimApi(options = {}) {
     owner_email: "owner@acme.example",
     owner_code: "the-owners-code",
     registrations: [],
+    used: new Set(),
     sessions: [],
     receiptFor: (registrationText, response) =>
       mintReceipt("key.register", registrationText, response),
@@ -709,12 +692,15 @@ function claimApi(options = {}) {
   const register = (op) => (req) => {
     const key = keyBody(req.body);
     api.registrations.push({ ...key, op, body: req.body });
+    if (api.used.has(op)) return failed(409, "ticket_closed");
     if (op === "root" && req.headers["Alpha-Claim-Session"] !== api.owner_session) {
       return failed(403, "session_refused");
     }
     if (api.keysReply) return api.keysReply(key.registrationText);
     const response = registerKey(api, key);
+    api.used.add(op);
     if (op === "root") api.rooted = true;
+    if (op === "key") api.state = "done";
     return {
       status: 200,
       body: { ...response, receipt: api.receiptFor(key.registrationText, response) },
@@ -733,102 +719,6 @@ function seedOwner(tab, api) {
   return tab;
 }
 
-
-function revokeRoute(api) {
-  return (req) => {
-    const body = JSON.parse(req.body);
-    api.revokes.push({ text: req.body, body });
-    if (api.reply.revoke) return api.reply.revoke(req.body);
-    const response = { compose_hash: body.payload.compose_hash, revoked_at: RECEIPT_TIME };
-    return { status: 200, body: { ...response, receipt: api.revokeReceipt(req.body, response) } };
-  };
-}
-
-// An approve ticket, with the KMS behind it. Receipts come from `api.revisionReceipt`,
-// `api.putReceipt` and `api.revokeReceipt`, which a test may replace; `api.reply[op]` may answer
-// a relay instead (op: "revision", "put", "revoke").
-function approvalApi(options = {}) {
-  const revision = options.revision;
-  const api = ticketApi("approve", options, {
-    app_id: options.app_id,
-    title: "Production",
-    compose_hash: options.compose_hash || `sha256:${sha256(revision || "").toString("hex")}`,
-    catalog_template_sha256: options.catalog_template_sha256 || null,
-    revision: options.catalog_template_sha256 ? null : revision,
-    machine: "tdx.medium",
-    predecessor: options.predecessor || null,
-    secrets: options.secrets || [],
-    revisions: [],
-    puts: [],
-    channels: [],
-    revokes: [],
-    reply: {},
-    revisionReceipt: (text, response) => mintReceipt("revision.register", text, response),
-    putReceipt: (text, response) => mintReceipt("secret.put", text, response),
-    revokeReceipt: (text, response) => mintReceipt("revision.revoke", text, response),
-  }, ["app_id", "title", "compose_hash", "catalog_template_sha256", "revision", "machine", "predecessor", "secrets"]);
-  Object.assign(api.routes, {
-    [`POST ${BASE}/decline`]: () => {
-      if (api.state !== "open") return failed(409, "ticket_closed");
-      api.state = "declined";
-      return { status: 200, body: { state: "declined" } };
-    },
-    [`POST ${BASE}/kms/revision`]: (req) => {
-      const body = JSON.parse(req.body);
-      api.revisions.push({ text: req.body, body, puts: api.puts.length });
-      if (api.reply.revision) return api.reply.revision(req.body);
-      const response = {
-        compose_hash: `sha256:${sha256(body.payload.compose ?? body.payload.init_data).toString("hex")}`,
-        app_id: body.payload.app_id,
-        org_id: api.org_id,
-        created_at: RECEIPT_TIME,
-      };
-      return {
-        status: 200,
-        body: { ...response, receipt: api.revisionReceipt(req.body, response) },
-      };
-    },
-    [`POST ${BASE}/kms/channel`]: (req) => {
-      api.channels.push(req.body);
-      return { status: 200, body: { server_hello: api.channels.length } };
-    },
-    [`POST ${BASE}/kms/secret`]: (req) => {
-      const body = JSON.parse(req.body);
-      api.puts.push({ declared: body.payload.name.split(".").pop(), text: req.body, body });
-      const answer = api.reply.put && api.reply.put(req.body);
-      if (answer) return answer;
-      const p = body.payload;
-      const response = {
-        id: crypto.randomUUID(),
-        name: p.name,
-        org_id: api.org_id,
-        app_ids: p.app_ids,
-        content_sha256: p.content_sha256,
-        issued_at: p.issued_at,
-      };
-      return { status: 200, body: { ...response, receipt: api.putReceipt(req.body, response) } };
-    },
-    [`POST ${BASE}/kms/revoke`]: revokeRoute(api),
-  });
-  return api;
-}
-
-// A revoke ticket, with the KMS behind it answering every revoke with a receipt from
-// `api.revokeReceipt`, which a test may replace; `api.reply.revoke` may answer instead.
-function revocationApi(options = {}) {
-  const api = ticketApi("revoke", options, {
-    app_id: crypto.randomUUID(),
-    title: "Production",
-    revisions:
-      options.revisions || ["one", "two"].map((n) => `sha256:${sha256(n).toString("hex")}`),
-    revokes: [],
-    reply: {},
-    revokeReceipt: (text, response) => mintReceipt("revision.revoke", text, response),
-  }, ["app_id", "title", "revisions"]);
-  api.routes[`POST ${BASE}/kms/revoke`] = revokeRoute(api);
-  return api;
-}
-
 const NOT_CONFIRMED = "Not confirmed by the KMS.";
 // Values made inside the page's context have that context's prototypes.
 const plain = (value) => JSON.parse(JSON.stringify(value));
@@ -838,8 +728,6 @@ module.exports = {
   NOT_CONFIRMED,
   plain,
   ids,
-  approvalApi,
-  catalogFile,
   RP_ID,
   TICKET,
   SoftwareAuthenticator,
@@ -853,7 +741,6 @@ module.exports = {
   loadPage,
   memoryStorage,
   mintReceipt,
-  revocationApi,
   seedOwner,
   sha256,
   testView,

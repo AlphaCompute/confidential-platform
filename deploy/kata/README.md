@@ -399,8 +399,10 @@ the init-data instead sends every pull through that one in-cluster forward proxy
 to end), and the pod's NetworkPolicy opens only the proxy. The proxy is untrusted: the guest checks
 the manifest against the pinned digest and each blob against the manifest, so a proxy can stall a
 pull but not change what runs. It combines with `--registry-auth`; either flag makes `render` read the
-KMS CA from the platform document. An image input is the `<image>@sha256:…`
-reference after `pushed` in the release summary. A new package is private until a package admin makes it
+KMS CA from the platform document. An image input is the image's reference in the release's
+`images.json` ([`../README.md`](../README.md#what-a-release-produces)), for example
+`RUNTIME_IMAGE=$(jq -er '."alpha-runtime"' images.json) && export RUNTIME_IMAGE`, which fails when
+the release has no such image. A new package is private until a package admin makes it
 public in its package settings; a workflow cannot.
 
 | Input | Templates | What |
@@ -478,8 +480,8 @@ captured per shape.
 Each Secret goes in with `alpha call put-secret` and the payload
 `{"name": "<name>", "app_ids": ["<the App id>"]}`, its value read from the file of its name; the
 guard's `inference-bearer` is the front's `caller-bearer`, `admin-bearer` lets its holder make
-and revoke the front's API keys, and the `database-url` of the broker and of the front are
-below. `admin-bearer` is made once, when its file is absent; its callers need that same value.
+and revoke the front's API keys, and the database Secrets of the broker (`database-url`) and of
+the front (`inference-database-url`) are below. `admin-bearer` is made once, when its file is absent; its callers need that same value.
 The model server has none.
 
 ```sh
@@ -502,7 +504,8 @@ cp caller-bearer inference-bearer &&
 ### The databases of the broker and the front
 
 Each App's login role and database on the trust-db, with a password sent on stdin, and its
-Secret `database-url` carrying that password; each applies its migrations when it starts. Run
+Secret carrying that password, named by the third argument of `db` (Secret names are unique per
+organization, so the two Apps use different names); each applies its migrations when it starts. Run
 `db` before Apply, while no App uses the role. A failed run leaves no password file behind; run
 `db` again, and it sets a new password on the role it already made. `db` is not a password
 rotation for a running App: it changes the password before the App can read the new Secret.
@@ -518,13 +521,14 @@ db() {
       printf '%s\n' '\gexec'
     } | kubectl -n alpha-trust-db exec -i postgres-0 -- psql -X -v ON_ERROR_STOP=1 -U postgres -d alpha &&
     printf "postgres://$1:%s@postgres.alpha-trust-db.svc:5432/$1?sslmode=require&channel_binding=require&require_auth=scram-sha-256" \
-      "$(cat "$1-db-password")" > database-url &&
-    put_secret database-url "$2"
+      "$(cat "$1-db-password")" > "$3" &&
+    put_secret "$3" "$2"
   rc=$?
-  rm -f "$1-db-password" database-url
+  rm -f "$1-db-password" "$3"
   return "$rc"
 }
-db alpha_broker "$BROKER_APP_ID" && db alpha_inference "$INFERENCE_APP_ID"
+db alpha_broker "$BROKER_APP_ID" database-url &&
+  db alpha_inference "$INFERENCE_APP_ID" inference-database-url
 ```
 
 ### Apply
@@ -540,3 +544,29 @@ A pod turns ready once its runtime has attested and its service answers: the fro
 default model passes the gateway check or its model server lists it, the guard and the broker once they reach the front and the
 database, a model server once vLLM's `/health` answers. Exposing the broker or the front outside
 the cluster is the operator's choice of ingress, in TLS passthrough: each terminates its own TLS.
+
+## Catalog entries
+
+A catalog entry is a Revision template. The catalog key signs it once, and each App that
+launches it gets its own Revision. `catalog/` holds the pod spec and the network openings of each
+entry. An entry varies only in two values: the App id and the public name
+`<slug>.app.alphacompute.cc`. The pod spec writes the public name as
+`__ALPHACOMPUTE_PUBLIC_NAME__`, and `alpha coco render` writes the nil App id into the init-data.
+`alpha-control` and the signer page put in the two values with the same `alpha-core` function. The
+entry signs how often each placeholder occurs, so nothing else changes.
+
+On Linux x86_64, make the entry from the inputs of [Platform services](#inputs) and the catalog
+key file:
+
+```sh
+envsubst '$RUNTIME_IMAGE $KMS_CA_SPKI_SHA256 $PLATFORM_DOCUMENT_URL $PLATFORM_MIN_VERSION $KMS_ENDPOINTS' \
+  < deploy/kata/catalog/confidential-container.yaml > cc.yaml
+alpha coco render --app-id 00000000-0000-0000-0000-000000000000 --kata <opt/kata> \
+  --network deploy/kata/catalog/confidential-container.network.toml --out cc-rendered.yaml cc.yaml
+alpha catalog sign --id confidential-container --version 1 --title "Confidential container" \
+  --key catalog.key cc-rendered.yaml
+```
+
+The entry signs the TD's shape: 1 vCPU and 2048 MiB plus the summed limits of the pod. The
+platform document must list the reference values of that shape. Serve the output file at
+`/sign/catalog/<64 hex>.json`; the hex is the SHA-256 of the entry's init-data template.
