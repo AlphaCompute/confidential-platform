@@ -4,16 +4,16 @@ biome	suspicious/noAssignInExpressions	4
 biome	suspicious/noRedundantUseStrict	7
 clippy	allow_attributes	7
 clippy	allow_attributes_without_reason	56
-clippy	as_conversions	38
+clippy	as_conversions	42
 clippy	assigning_clones	1
 clippy	borrow_as_ptr	4
 clippy	case_sensitive_file_extension_comparisons	1
-clippy	cast_possible_truncation	13
+clippy	cast_possible_truncation	17
 clippy	cast_sign_loss	7
 clippy	clone_on_ref_ptr	104
 clippy	default_trait_access	17
-clippy	doc_markdown	59
-clippy	duration_suboptimal_units	69
+clippy	doc_markdown	65
+clippy	duration_suboptimal_units	70
 clippy	enum_glob_use	3
 clippy	float_arithmetic	2
 clippy	format_collect	7
@@ -34,7 +34,7 @@ clippy	must_use_candidate	77
 clippy	needless_for_each	2
 clippy	needless_pass_by_value	17
 clippy	needless_raw_string_hashes	1
-clippy	print_stderr	5
+clippy	print_stderr	6
 clippy	print_stdout	6
 clippy	redundant_closure_for_method_calls	7
 clippy	self_named_module_files	3
@@ -45,7 +45,7 @@ clippy	single_match_else	6
 clippy	stable_sort_primitive	2
 clippy	string_slice	7
 clippy	struct_field_names	1
-clippy	too_many_lines	22
+clippy	too_many_lines	23
 clippy	trivially_copy_pass_by_ref	1
 clippy	unreadable_literal	7
 clippy	unused_async	1
@@ -57,7 +57,7 @@ deny	unsound	1
 deny	vulnerability	13
 deny	yanked	2
 js	comments	158
-rust	comments	465
+rust	comments	473
 rust	suppressions	43
 rustc	missing_debug_implementations	80
 rustc	unreachable_pub	221
