@@ -55,6 +55,11 @@ clippy	wildcard_imports	1
 deny	unmaintained	1
 deny	unsound	1
 deny	vulnerability	13
+deslop-please	field-leak	11
+deslop-please	long-file	1
+deslop-please	module-cycle	5
+deslop-please	shallow-module	1
+deslop-please	tangle	1
 js	comments	158
 rust	comments	473
 rust	suppressions	43

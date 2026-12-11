@@ -171,6 +171,7 @@ jobs:
       - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
           tool: cargo-deny@0.22.3,typos@1.53.0,zizmor@1.33.1,biome@2.6.10
+      - run: command -v deslop-please || cargo install deslop-please --version 0.2.0 --locked
       - name: Install actionlint
         env:
           ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8

@@ -53,30 +53,68 @@ suppressions() {
   printf 'js\tsuppressions\t%s\n' "$(git grep -hE 'eslint-disable|biome-ignore' -- 'web/*.js' | wc -l | tr -d ' ')"
 }
 
+run() {
+  local out=$1 ok=" $2 " rc=0
+  shift 2
+  command -v "$1" >/dev/null || { echo "$1 is not installed" >&2; exit 1; }
+  command "$@" >"$out" || rc=$?
+  case $ok in *" $rc "*) ;; *) echo "$1 failed with exit code $rc" >&2; exit 1 ;; esac
+}
+
 deny() {
-  { cargo deny --workspace --format json check 2>&1 >/dev/null || true; } |
-    jq -r 'select(.type == "diagnostic" and .fields.severity == "error") | .fields.code' | count deny
+  local out
+  out=$(mktemp)
+  command -v cargo-deny >/dev/null || { echo "cargo-deny is not installed" >&2; exit 1; }
+  cargo deny --workspace --format json check 2>"$out" >/dev/null || true
+  jq -rs 'if any(.[]; .type == "summary") then .[]
+      | select(.type == "diagnostic" and .fields.severity == "error") | .fields.code
+    else error("cargo-deny printed no summary") end' "$out" | count deny
+  rm -f "$out"
 }
 
 typos() {
-  { command typos --format json || true; } | jq -r 'select(.type == "typo") | "typos"' | count typos typos
+  local out
+  out=$(mktemp)
+  run "$out" "0 2" typos --format json
+  jq -r 'select(.type == "typo") | "typos"' "$out" | count typos typos
+  rm -f "$out"
 }
 
 actionlint() {
-  { command actionlint -shellcheck= -pyflakes= -format '{{json .}}' || true; } | jq -r '(. // [])[].kind' | count actionlint
+  local out
+  out=$(mktemp)
+  run "$out" "0 1" actionlint -shellcheck= -pyflakes= -format '{{json .}}'
+  jq -r '(. // [])[].kind' "$out" | count actionlint
+  rm -f "$out"
 }
 
 zizmor() {
-  { command zizmor --offline --format json .github || true; } | jq -r '.[].ident' | count zizmor
+  local out
+  out=$(mktemp)
+  run "$out" "0 10 11 12 13 14" zizmor --offline --format json .github
+  jq -rs '.[0][].ident' "$out" | count zizmor
+  rm -f "$out"
 }
 
 biome() {
-  { $biome lint --reporter=json 2>/dev/null || true; } |
-    jq -r '.diagnostics[] | (.category // "unknown") | sub("^lint/"; "")' | count biome
+  local out
+  out=$(mktemp)
+  run "$out" "0 1" $biome lint --reporter=json
+  jq -rs '.[0] | if .summary == null then error("biome printed no summary") else .diagnostics[]
+    | (.category // "unknown") | sub("^lint/"; "") end' "$out" | count biome
+  rm -f "$out"
+}
+
+deslop_please() {
+  local out
+  out=$(mktemp)
+  run "$out" "0 1" deslop-please --json
+  jq -rs '.[0].diagnostics[].lint' "$out" | count deslop-please
+  rm -f "$out"
 }
 
 measure() {
-  { clippy; rust_comments; js_comments; suppressions; deny; typos; actionlint; zizmor; biome; } |
+  { clippy; rust_comments; js_comments; suppressions; deny; typos; actionlint; zizmor; biome; deslop_please; } |
     awk -F'\t' '$3 > 0' | LC_ALL=C sort
 }
 
@@ -134,7 +172,7 @@ if [ "$mode" = --update ]; then
 fi
 
 if [ -n "$lowered" ]; then
-  echo "Lint counts below the baseline. Run scripts/lint-ratchet.sh --update and commit $baseline." >&2
+  echo "Lint counts below the baseline. Run: scripts/lint-ratchet.sh --update && git add $baseline" >&2
   echo "$lowered" >&2
   exit 1
 fi
