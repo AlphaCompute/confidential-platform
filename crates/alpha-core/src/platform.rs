@@ -94,7 +94,11 @@ impl TryFrom<SignerFields> for Signer {
             let https = endpoint
                 .strip_prefix("https://")
                 .map(|rest| rest.split_once('/').map_or(rest, |(host, _)| host))
-                .map(|host| host.strip_suffix(":443").unwrap_or(host))
+                .map(|host| {
+                    host.strip_suffix(":443")
+                        .filter(|h| !h.contains(':'))
+                        .unwrap_or(host)
+                })
                 .is_some_and(|host| origin_host(&format!("https://{host}")).is_some());
             if !https || endpoint.contains(['?', '#']) || o.client_id.is_empty() {
                 return Err(format!(
@@ -334,6 +338,8 @@ mod tests {
             ("http://id.example/authorize", "signer"),
             ("https://id.example/authorize?x=1", "signer"),
             ("https://ID.example/authorize", "signer"),
+            ("https://id.example:8443:443/authorize", "signer"),
+            ("https://id.example:443:443/authorize", "signer"),
             ("https://id.example/authorize", ""),
         ] {
             assert!(oidc(endpoint, client).is_err(), "{endpoint:?} {client:?}");

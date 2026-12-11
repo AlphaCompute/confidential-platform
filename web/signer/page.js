@@ -141,7 +141,6 @@ function random(n) {
   return crypto.getRandomValues(new Uint8Array(n));
 }
 
-// A put commits to 32 random bytes and the value, so the stored document is no test for a guess.
 function equalBytes(a, b) {
   return a.length === b.length && a.every((x, i) => x === b[i]);
 }
@@ -238,9 +237,10 @@ function ticketRefusal(read, kind) {
   if (read.state === "expired") return MESSAGES.expired;
   if (read.state !== "open") return MESSAGES.closed;
   const expires = Date.parse(read.expires_at);
-  const server = Date.parse(read.server_time);
   if (!Number.isFinite(expires)) return MESSAGES.expired;
-  if (Number.isFinite(server) && expires <= server) return MESSAGES.expired;
+  const server = Date.parse(read.server_time);
+  if (!Number.isFinite(server)) return MESSAGES.unavailable;
+  if (expires <= server) return MESSAGES.expired;
   if (
     !UUID.test(read.org_id) ||
     typeof read.org_name !== "string" ||
@@ -452,12 +452,19 @@ async function startClaim(view, ticket, note) {
   const c = { view, read, ticket, ui, session: loadSession(ticket) || {}, checked: new Set() };
   const s = c.session;
   if (s.first?.key_id) return s.root ? rooted(c) : added(c);
-  // A root this tab signed may have reached the KMS without the tab learning its key id. With
-  // the owner's session it is offered again, since the KMS answers the same key with the stored
-  // root; a rooted read without that session cannot confirm it, and it is never an added key.
+  // A root this tab signed may have reached alpha-control without the tab learning its key id.
+  // A rooted read that lists this tab's passkey confirms it; one that does not is another key's
+  // root, and the relay refuses a second root. Only an unrooted read, where the KMS stored the
+  // root and alpha-control rolled back, is offered again.
   if (s.root && s.first) {
+    if (read.rooted) {
+      const known = read.credentials.find((x) => x.credential_id === s.first.id);
+      if (!known) return stop(MESSAGES.root_unconfirmed);
+      s.first.key_id = known.key_id;
+      if (!saveSession(c)) return stop(MESSAGES.no_storage);
+      return rooted(c);
+    }
     if (s.owner) return offerRoot(c, note);
-    if (read.rooted) return stop(MESSAGES.root_unconfirmed);
   }
   if (read.rooted) {
     ui.facts.replaceChildren(el("p", MESSAGES.add_statement(read.principal_id, read.org_name), "warning"));

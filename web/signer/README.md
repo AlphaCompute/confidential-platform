@@ -18,8 +18,6 @@ the KMS and returns the KMS's answer and receipt; the page accepts a step only w
 verifies. Errors are `{"error": {"code"}}`; `ticket_not_found`, `ticket_expired`, `ticket_closed`
 and `session_refused` are the service's, and any other code is the KMS's.
 
-
-
 ## Claim
 
 A ticket alone never adds a key. A `claim` ticket adds `rooted`; for a rooted organization
@@ -27,8 +25,8 @@ A ticket alone never adds a key. A `claim` ticket adds `rooted`; for a rooted or
 `owner_email`, but no principal.
 To root the organization the owner first signs in: the page sends the person to the identity
 provider that the platform document names in `signer.oidc` (`{authorization_endpoint,
-client_id}`), never one a ticket names, with an authorization code request and PKCE; without
-`signer.oidc` it offers no root, keeps the verifier in the tab's
+client_id}`), never one a ticket names, with an authorization code request and PKCE. Without
+`signer.oidc` the page offers no root. It keeps the verifier in the tab's
 `sessionStorage` under the request's `state`, and on the return to the same path posts
 `{code, code_verifier, redirect_uri}` to `POST /v1/tickets/{ticket}/session`. `alpha-control`
 redeems the code, checks that the ID token is the owner's, and answers `{session, principal_id}`:
@@ -40,7 +38,9 @@ are making this passkey the root key of `<organization>`", sign the `org-root-ke
 it and relay it (`kms/root`). A key added to a rooted organization is signed by one of its
 passkeys and relayed as `kms/key`; the page offers a second passkey after a root, and checks each
 new passkey with a local assertion.
-
+A relay of `kms/root` is never sent twice to a rooted ticket: `alpha-control` records the step and
+refuses a repeat with `ticket_closed`. If the tab lost the reply, the next read lists the tab's
+passkey among `credentials`, and the page takes its `key_id` from there.
 
 ## Building
 

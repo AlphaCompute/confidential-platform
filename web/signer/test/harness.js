@@ -672,6 +672,7 @@ function claimApi(options = {}) {
     owner_email: "owner@acme.example",
     owner_code: "the-owners-code",
     registrations: [],
+    used: new Set(),
     sessions: [],
     receiptFor: (registrationText, response) =>
       mintReceipt("key.register", registrationText, response),
@@ -691,12 +692,15 @@ function claimApi(options = {}) {
   const register = (op) => (req) => {
     const key = keyBody(req.body);
     api.registrations.push({ ...key, op, body: req.body });
+    if (api.used.has(op)) return failed(409, "ticket_closed");
     if (op === "root" && req.headers["Alpha-Claim-Session"] !== api.owner_session) {
       return failed(403, "session_refused");
     }
     if (api.keysReply) return api.keysReply(key.registrationText);
     const response = registerKey(api, key);
+    api.used.add(op);
     if (op === "root") api.rooted = true;
+    if (op === "key") api.state = "done";
     return {
       status: 200,
       body: { ...response, receipt: api.receiptFor(key.registrationText, response) },
