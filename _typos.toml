@@ -1,0 +1,11 @@
+[files]
+extend-exclude = ["testdata/", "**/testdata/", "*.woff2", ".sqlx/"]
+
+[default.extend-words]
+Ded = "Ded"
+BA = "BA"
+mch = "mch"
+CONNEC = "CONNEC"
+policys = "policys"
+leafs = "leafs"
+unparseable = "unparseable"

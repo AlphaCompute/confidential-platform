@@ -49,6 +49,18 @@ Only then open the pull request against `main`.
 - No tool attribution: no `Co-Authored-By` for tools, no "generated with" lines. (CI)
 - Keep local-only files out of commits; CI rejects the known paths.
 
+## Lint baseline
+
+`lint-baseline.tsv` holds the count of every lint finding. `scripts/lint-ratchet.sh` measures
+the counts and compares them with the baseline. (CI)
+
+- Never add `#[allow]`, `#[expect]`, `eslint-disable` or `biome-ignore`.
+- Never raise a count. The script refuses `--update` when a count rises.
+- When a count falls, run `scripts/lint-ratchet.sh --update` and commit the baseline.
+- Leave each file you touch with fewer warnings than before.
+- Remove the cause of a warning. Do not suppress it.
+- Write no comment unless the reason is not obvious from the code.
+
 ## Code
 
 - Services never panic. In `services/*` and every crate they link (all of `crates/*`, `alpha-cli`
