@@ -1,5 +1,4 @@
 biome	complexity/useOptionalChain	1
-biome	correctness/noUnusedVariables	1
 biome	suspicious/noAssignInExpressions	4
 biome	suspicious/noRedundantUseStrict	5
 clippy	allow_attributes	7

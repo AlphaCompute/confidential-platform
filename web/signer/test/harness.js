@@ -364,7 +364,6 @@ function deniedStorage() {
 }
 
 // options: routes {"METHOD /path": (req) => {status, body, headers}}, authenticator, platform
-// (text, Error or null), catalog {"<hex>.json": text}, origin, path, hash, framed,
 // noPasskeys, localStorage, sessionStorage, now.
 async function loadPage(options = {}) {
   const b = bundle();
@@ -415,7 +414,7 @@ async function loadPage(options = {}) {
       return new Response(p, { status: 200 });
     }
     if (url.startsWith("./catalog/")) {
-      const text = (options.catalog || {})[url.slice("./catalog/".length)];
+      const text = options.catalog?.[url.slice("./catalog/".length)];
       return text === undefined
         ? new Response("not found", { status: 404 })
         : new Response(text, { status: 200 });
@@ -730,9 +729,6 @@ function unsigned(api, body) {
   return known ? null : failed(403, "forbidden");
 }
 
-// A step of an approve or revoke ticket, as the relay records it: each runs once, `check` refuses
-// a body that names anything but the ticket's own App, Revision or predecessor, and a refused
-// step records nothing. `api.reply[op]` may answer instead of the KMS.
 function relayStep(api, op, tag, check, answer) {
   return (req) => {
     const body = JSON.parse(req.body);
@@ -742,7 +738,7 @@ function relayStep(api, op, tag, check, answer) {
     const foreign = unsigned(api, body);
     if (foreign) return foreign;
     api.sent[op].push({ text: req.body, body });
-    const reply = api.reply[op] && api.reply[op](req.body);
+    const reply = api.reply[op]?.(req.body);
     if (reply) return reply;
     const response = answer(body.payload);
     api.used.add(tag(body.payload));
@@ -759,9 +755,6 @@ function relayStep(api, op, tag, check, answer) {
 
 const revokeResponse = (payload) => ({ compose_hash: payload.compose_hash, revoked_at: RECEIPT_TIME });
 
-// An approve ticket, with the KMS behind it. Receipts come from `api.receipt`, which a test may
-// replace. The relay takes the ticket's Revision and only its predecessor's revocation, and
-// the predecessor's only after the Revision.
 function approvalApi(options = {}) {
   const api = ticketApi("approve", options, {
     app_id: options.app_id,
@@ -807,7 +800,6 @@ function approvalApi(options = {}) {
   return api;
 }
 
-// A revoke ticket for one Revision, with the KMS behind it.
 function revocationApi(options = {}) {
   const hash = `sha256:${sha256("one").toString("hex")}`;
   const api = ticketApi("revoke", options, {

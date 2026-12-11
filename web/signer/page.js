@@ -164,7 +164,6 @@ function random(n) {
   return crypto.getRandomValues(new Uint8Array(n));
 }
 
-// A put commits to 32 random bytes and the value, so the stored document is no test for a guess.
 function salted(value) {
   const out = new Uint8Array(32 + value.length);
   out.set(random(32));
@@ -865,8 +864,6 @@ function parsedLaunch(read, initData, extra) {
   }
 }
 
-// The App's registered Revision that this approval replaces, parsed from bytes that hash to the
-// compose_hash the page revokes, or null when there is none.
 function previousLaunch(read) {
   const p = read.predecessor;
   if (p == null) return null;
@@ -876,11 +873,9 @@ function previousLaunch(read) {
   return parsedLaunch(p, p.revision, { compose_hash: p.compose_hash });
 }
 
-// The full image reference, never shortened: a digest is compared with the customer's own build.
 function imageLine(name, image) {
   const row = fact("Image", image || "none", "digest");
   if (!PINNED.test(image || "")) row.append(el("span", "not pinned", "warning"));
-  // A refused clipboard must not replace the approval with an error, so the write's failure is dropped.
   const copy = button("Copy", () => navigator.clipboard.writeText(image).catch(() => {}), "copy");
   copy.ariaLabel = `Copy the image of ${name}`;
   row.append(copy);
@@ -904,11 +899,6 @@ function serviceBlock(name, service, ports = service.ports) {
   return block;
 }
 
-// ponytail: a service is AlphaCompute's only when its image is in the AlphaCompute registry, where
-// only AlphaCompute publishes, and pinned by digest, which fixes the exact code; the Revision's own
-// names and paths are requester-controlled and prove nothing. Ceiling: every pinned image in that
-// registry counts, with no per-image allowlist; the upgrade is the release-signed list of runtime
-// images in the platform document.
 const PLATFORM_IMAGE = /^ghcr\.io\/alphacompute\/[^@]+@sha256:[0-9a-f]{64}$/;
 function isPlatform(service) {
   return PLATFORM_IMAGE.test(service.image || "");
@@ -916,8 +906,6 @@ function isPlatform(service) {
 
 function runtimeBlock(runtime) {
   const upstream = runtime.environment.ALPHACOMPUTE_TLS_UPSTREAM;
-  // The runtime terminates TLS only on its container port 8443 over TCP; a port without a host
-  // side is published on a random host port, so neither names an endpoint.
   const hostOfTls = (p) => upstream && /^(.+):8443(\/tcp)?$/.exec(p)?.[1];
   const hosts = runtime.ports.map(hostOfTls).filter(Boolean);
   const block = serviceBlock(
@@ -943,7 +931,6 @@ function openingLines(openings) {
   ];
 }
 
-// A Kata Revision's declared openings, one line each; null when it declares none.
 function networkBlock(openings) {
   const block = el("div", undefined, "service");
   block.append(el("h3", "Network"));
@@ -952,8 +939,6 @@ function networkBlock(openings) {
   return block;
 }
 
-// What this Revision adds or changes against the one it replaces, each `[text, added]`. An
-// addition widens what runs or what it may reach, so the page marks it.
 function changes(before, after) {
   const lines = [];
   const names = [...new Set([...Object.keys(before.services), ...Object.keys(after.services)])];
@@ -1031,7 +1016,6 @@ async function startApproval(view, ticket) {
   if (before?.refusal) return stop(before.refusal);
   const launch = await catalogLaunch(view, read);
   if (launch.refusal) return stop(launch.refusal);
-  // Built before any Secret is stored: a launch the KMS would not register stops here.
   try {
     const policy = JSON.stringify(view.kata_policy ?? null);
     launch.payload = JSON.parse(
@@ -1047,8 +1031,6 @@ async function startApproval(view, ticket) {
   a.secretsBox = el("div", undefined, "secrets");
   a.secretsBox.append(...a.fields.map((f) => f.node));
   ui.facts.replaceChildren(...describeLaunch(a));
-  // The decision sits beside what the App is on a wide page, and pins its buttons to the bottom
-  // of a narrow one once every Secret is filled.
   const decision = el("div", undefined, "decision");
   const sync = () => {
     const filled = a.fields.every((f) => f.keep?.value === "keep" || f.input.value);
@@ -1071,8 +1053,6 @@ async function startApproval(view, ticket) {
   offerApproval(a);
 }
 
-// Unticked by default, and the default lives here rather than in the ticket: approving a new
-// Revision revokes the one it replaces unless the person keeps it.
 function keepBox(a) {
   a.keep = el("input");
   a.keep.type = "checkbox";
@@ -1088,16 +1068,11 @@ function declaredSecrets(services) {
   return [...new Set(Object.values(services).flatMap((s) => s.secrets))].sort();
 }
 
-// The Secrets the service reports as put for this request, by a key of the organization.
 function putSecrets(read) {
   if (!Array.isArray(read.secrets)) return [];
   return read.secrets.filter((s) => s && s.set === true).map((s) => s.name);
 }
 
-// One password field per declared Secret. A Secret the previous Revision also declares is already
-// held by the KMS, because approving that Revision put it, and so is one the service reports as
-// put; either defaults to keeping that value.
-// The description is unsigned display text: shown as text, never used to choose which Secrets are asked.
 function secretFields(services, before, put, reported) {
   const held = [...(before ? declaredSecrets(before) : []), ...put];
   return declaredSecrets(services).map((name, index) => {
@@ -1157,7 +1132,6 @@ function secretFields(services, before, put, reported) {
   });
 }
 
-// Reads every field once and empties it, or returns a note and leaves the fields as they were.
 function takeValues(a) {
   const sent = a.fields.filter((f) => f.keep?.value !== "keep");
   if (sent.some((f) => !f.input.value)) return { note: MESSAGES.secret_missing };
@@ -1171,12 +1145,10 @@ function takeValues(a) {
   return { values };
 }
 
-// Every touch after the first is limited to the passkey the first one used.
 function allowed(a) {
   return a.credential ? [a.credential] : a.read.credentials.map((x) => x.credential_id);
 }
 
-// Signs with one passkey and keeps the passkey's id for later touches, or returns a note.
 async function approvalSignature(a, options) {
   const { credential, note } = await passkey("get", options);
   if (!credential) return { note };
@@ -1186,8 +1158,6 @@ async function approvalSignature(a, options) {
   return { signature: signatureObject(credential, keyId) };
 }
 
-// The next step, in the order the KMS needs them: each Secret put, then the registration, then
-// the predecessor's revocation unless the person keeps it.
 function offerApproval(a, note) {
   const revoke = Boolean(a.keep) && !a.keep.checked;
   const pending = a.values ? a.values.filter((v) => !v.done) : [];
@@ -1203,12 +1173,9 @@ function offerApproval(a, note) {
     label = `${label}: revoke the previous Revision ${a.before.compose_hash}`;
     run = revokeAction(a);
   }
-  // Once the Revision is registered, declining would no longer undo anything.
   offer(a.ui, note, button(label, run), ...(a.registered ? [] : [declineButton(a)]));
 }
 
-// The first click reads the Secret values and fixes the choice of the predecessor, so its inputs
-// are built in the click, before any await.
 function firstAction(a) {
   return () => {
     const taken = takeValues(a);
@@ -1264,7 +1231,6 @@ async function put(a, item, inputs) {
     org_id: a.read.org_id,
   });
   if (!signed) return offerApproval(a, MESSAGES.not_confirmed);
-  // Kept until now so that a failed put can be sealed again; a confirmed one is never resent.
   item.value.fill(0);
   item.done = true;
   return offerApproval(a);
@@ -1302,9 +1268,6 @@ function revokeAction(a) {
   };
 }
 
-// Signs `{compose_hash, issued_at}` under the Control context and relays it; `{revokedAt}` once
-// the receipt verified, or `{note}`. issued_at is taken before the prompt's await, so a page left
-// open stays inside the KMS's five minutes.
 async function revokeOne(x, hash) {
   const payload = { compose_hash: hash, issued_at: issuedAt() };
   const signable = wasm_bindgen.signingDigest("control", JSON.stringify(payload));
@@ -1330,7 +1293,6 @@ function declineButton(a) {
   );
 }
 
-// The ticket's catalog entry, verified and rendered for its App and slug.
 async function catalogLaunch(view, read) {
   const hex = /^(?:sha256:)?([0-9a-f]{64})$/.exec(read.catalog_template_sha256);
   if (!view.catalog_key || !hex || typeof read.slug !== "string") return { refusal: MESSAGES.catalog };
@@ -1352,8 +1314,6 @@ async function catalogLaunch(view, read) {
   });
 }
 
-// Which Revisions to revoke is the service's word: revoking only takes away, and the page can
-// confirm a revocation but not that the list is complete.
 function revocationRefusal(read) {
   if (
     !UUID.test(read.app_id) ||
@@ -1381,7 +1341,6 @@ async function startRevocation(view, ticket) {
   return offerRevocation(r);
 }
 
-// The next Revision to revoke: each is its own signed document, so each takes a touch.
 function offerRevocation(r, note) {
   r.rows.replaceChildren(
     ...r.read.revisions.map((hash) => {
