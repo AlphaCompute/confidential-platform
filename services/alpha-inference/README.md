@@ -15,7 +15,7 @@ The platform's inference front: an App of its own. A model listed in `MODEL_SERV
 
 The three `UPSTREAM_*`/`PCCS_*` variables are required only when some model in `MODELS` is not in `MODEL_SERVERS`.
 
-Secrets, released only to this App's Revision: `database-url` (the front's own Postgres database), `admin-bearer` (compared by SHA-256 digest on the key routes), `caller-bearer` (one bearer shared by callers without an API key, compared the same way) and, only when some model goes to RedPill, `redpill-api-key` (RedPill's own key; never sent to any other App, never released to a caller).
+Secrets, released only to this App's Revision: `inference-database-url` (the front's own Postgres database), `admin-bearer` (compared by SHA-256 digest on the key routes), `caller-bearer` (one bearer shared by callers without an API key, compared the same way) and, only when some model goes to RedPill, `redpill-api-key` (RedPill's own key; never sent to any other App, never released to a caller).
 
 ## API keys
 

@@ -63,7 +63,7 @@ jobs:
           done
 
           cc='^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([a-z0-9-]+\))?!?: [^ ]'
-          bad=$( (printf '%s\n' "$TITLE"; git log --format=%s "$BASE_SHA..$HEAD_SHA") | grep -vE "$cc" || true)
+          bad=$( (printf '%s\n' "$TITLE"; git log --no-merges --format=%s "$BASE_SHA..$HEAD_SHA") | grep -vE "$cc" || true)
           if [ -n "$bad" ]; then
             echo "::error::Not a Conventional Commits subject (type(scope): description):"
             printf '%s\n' "$bad"
