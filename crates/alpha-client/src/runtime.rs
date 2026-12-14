@@ -143,8 +143,7 @@ impl RuntimeSocket {
         }
         let key: crate::DerivedKey =
             serde_json::from_slice(&body).map_err(|e| Error::Invalid(format!("key: {e}")))?;
-        let bytes = Zeroizing::new(decode("key", &key.key)?);
-        bytes
+        key.bytes()?
             .as_slice()
             .try_into()
             .map(Zeroizing::new)

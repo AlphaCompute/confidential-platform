@@ -380,35 +380,22 @@ async fn join_via(
     endpoint: &str,
     pinned_version: u64,
 ) -> Result<(), ApiError> {
-    let http = |e: alpha_client::Error| ApiError::internal(format!("join: {e}"));
-    let nonce_text = client.attest_nonce().await.map_err(http)?.nonce;
-    let nonce = decode32("nonce", &nonce_text)?;
-    if !node.is_kata() {
-        audit::node(
-            "node.join.request",
-            "ok",
-            json!({ "runtime_pubkey_sha256": keys::sha256_hex(&node.runtime_spki), "endpoint": endpoint }),
-        )
-        .insert(node.executor())
-        .await?;
-    }
     let xwing = node.xwing_public();
-    let rd = report_data(&node.runtime_spki, &nonce, Some(xwing.as_bytes()));
     let reply = client
-        .join(&JoinRequest {
-            nonce: nonce_text,
-            evidence: node.evidence(&rd)?,
-            xwing_pubkey: xwing,
+        .join(xwing.clone(), async |nonce| {
+            if !node.is_kata() {
+                audit::node(
+                    "node.join.request",
+                    "ok",
+                    json!({ "runtime_pubkey_sha256": keys::sha256_hex(&node.runtime_spki), "endpoint": endpoint }),
+                )
+                .insert(node.executor())
+                .await?;
+            }
+            let rd = report_data(&node.runtime_spki, &nonce, Some(xwing.as_bytes()));
+            node.evidence(&rd)
         })
-        .await
-        .map_err(http)?;
-    let field = |name: &str, text: &str| {
-        alpha_client::decode(name, text).map_err(|e| ApiError::internal(format!("join reply: {e}")))
-    };
-    let tenant_kek_root = Zeroizing::new(
-        <[u8; 32]>::try_from(field("tenant_kek_root", &reply.tenant_kek_root)?.as_slice())
-            .map_err(|_| ApiError::internal("join reply: tenant_kek_root"))?,
-    );
+        .await?;
     if node.is_kata() {
         let password = reply
             .database_password
@@ -424,9 +411,9 @@ async fn join_via(
         }
     }
     node.start_serving(Intermediates {
-        tenant_kek_root,
-        ca_key_der: Zeroizing::new(field("ca_key", &reply.ca_key)?),
-        ca_cert_der: field("ca_cert", &reply.ca_cert)?,
+        tenant_kek_root: reply.tenant_kek_root,
+        ca_key_der: reply.ca_key,
+        ca_cert_der: reply.ca_cert,
     })?;
     on_database(node).await;
     Ok(())

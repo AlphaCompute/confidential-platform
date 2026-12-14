@@ -224,6 +224,14 @@ pub struct DerivedKey {
     pub key: zeroize::Zeroizing<String>,
 }
 
+impl DerivedKey {
+    /// # Errors
+    /// Fails when the key is not base64url.
+    pub fn bytes(&self) -> Result<zeroize::Zeroizing<Vec<u8>>, Error> {
+        decode("key", &self.key).map(zeroize::Zeroizing::new)
+    }
+}
+
 impl std::fmt::Debug for DerivedKey {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("DerivedKey")
@@ -287,7 +295,7 @@ impl NodeEvidence {
     }
 }
 
-pub fn decode(field: &str, text: &str) -> Result<Vec<u8>, Error> {
+fn decode(field: &str, text: &str) -> Result<Vec<u8>, Error> {
     BASE64_URL_SAFE_NO_PAD
         .decode(text)
         .map_err(|_| Error::Invalid(format!("{field}: not base64url")))
@@ -380,6 +388,35 @@ pub struct JoinReply {
     /// The password a Kata peer reaches the database with; a Phala node sends none.
     #[serde(default)]
     pub database_password: Option<String>,
+}
+
+/// A [`JoinReply`] with its fields decoded.
+#[derive(Debug)]
+pub struct Joined {
+    pub tenant_kek_root: zeroize::Zeroizing<[u8; 32]>,
+    pub ca_key: zeroize::Zeroizing<Vec<u8>>,
+    pub ca_cert: Vec<u8>,
+    pub database_password: Option<String>,
+}
+
+impl TryFrom<JoinReply> for Joined {
+    type Error = Error;
+
+    fn try_from(reply: JoinReply) -> Result<Self, Error> {
+        let field = |name: &str, text: &str| {
+            decode(name, text).map_err(|e| Error::Invalid(format!("join reply: {e}")))
+        };
+        let tenant_kek_root = field("tenant_kek_root", &reply.tenant_kek_root)?
+            .as_slice()
+            .try_into()
+            .map_err(|_| Error::Invalid("join reply: tenant_kek_root".into()))?;
+        Ok(Self {
+            tenant_kek_root: zeroize::Zeroizing::new(tenant_kek_root),
+            ca_key: zeroize::Zeroizing::new(field("ca_key", &reply.ca_key)?),
+            ca_cert: field("ca_cert", &reply.ca_cert)?,
+            database_password: reply.database_password,
+        })
+    }
 }
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -569,12 +606,36 @@ impl Client {
 
     // Instance API
 
-    pub async fn attest_nonce(&self) -> Result<Nonce, Error> {
-        self.request(Method::POST, "/v1/attest/nonce", None).await
+    async fn attest_nonce(&self) -> Result<[u8; 32], Error> {
+        let nonce: Nonce = self.request(Method::POST, "/v1/attest/nonce", None).await?;
+        decode("nonce", &nonce.nonce)?
+            .try_into()
+            .map_err(|_| Error::Invalid("nonce is not 32 bytes".into()))
     }
 
-    pub async fn attest(&self, body: &AttestRequest) -> Result<AttestReply, Error> {
-        self.post("/v1/attest", body).await
+    /// Attests under a fresh nonce: `evidence` makes the evidence bound to it, and the reply
+    /// comes with that evidence and the nonce.
+    ///
+    /// # Errors
+    /// Fails when the nonce or the attestation fails, or with what `evidence` fails with.
+    pub async fn attest<E: From<Error>>(
+        &self,
+        runtime_pubkey: &[u8],
+        evidence: impl AsyncFnOnce([u8; 32]) -> Result<InstanceEvidence, E>,
+    ) -> Result<(AttestReply, InstanceEvidence, [u8; 32]), E> {
+        let nonce = self.attest_nonce().await?;
+        let evidence = evidence(nonce).await?;
+        let reply = self
+            .post(
+                "/v1/attest",
+                &AttestRequest {
+                    runtime_pubkey: BASE64_URL_SAFE_NO_PAD.encode(runtime_pubkey),
+                    nonce: BASE64_URL_SAFE_NO_PAD.encode(nonce),
+                    evidence: evidence.clone(),
+                },
+            )
+            .await?;
+        Ok((reply, evidence, nonce))
     }
 
     pub async fn get_secret(&self, name: &str) -> Result<Secret, Error> {
@@ -601,8 +662,28 @@ impl Client {
         self.post("/v1/node/unseal", body).await
     }
 
-    pub async fn join(&self, body: &JoinRequest) -> Result<JoinReply, Error> {
-        self.post("/v1/node/join", body).await
+    /// As [`Client::attest`], for a node that joins the one it asks.
+    ///
+    /// # Errors
+    /// Fails when the nonce or the join fails, or with what `evidence` fails with.
+    pub async fn join<E: From<Error>>(
+        &self,
+        xwing_pubkey: PublicKey,
+        evidence: impl AsyncFnOnce([u8; 32]) -> Result<InstanceEvidence, E>,
+    ) -> Result<Joined, E> {
+        let nonce = self.attest_nonce().await?;
+        let evidence = evidence(nonce).await?;
+        let reply: JoinReply = self
+            .post(
+                "/v1/node/join",
+                &JoinRequest {
+                    nonce: BASE64_URL_SAFE_NO_PAD.encode(nonce),
+                    evidence,
+                    xwing_pubkey,
+                },
+            )
+            .await?;
+        Ok(reply.try_into()?)
     }
 }
 

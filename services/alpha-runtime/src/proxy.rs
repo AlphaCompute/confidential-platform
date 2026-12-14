@@ -58,9 +58,9 @@ async fn edge_tls_key(runtime: &Runtime) -> Zeroizing<Vec<u8>> {
             .key(KEY_PURPOSE)
             .await
             .map_err(|e| e.to_string())
-            .and_then(|k| alpha_client::decode("key", &k.key).map_err(|e| e.to_string()));
+            .and_then(|k| k.bytes().map_err(|e| e.to_string()));
         match decoded {
-            Ok(key) => return Zeroizing::new(key),
+            Ok(key) => return key,
             Err(e) => alpha_client::warn!(
                 "edge_tls_key_failed",
                 error = alpha_client::log::Field::text(&e)

@@ -34,9 +34,7 @@ use alpha_attest::{AttestationResult, InstanceEvidence};
 use alpha_client::log::Field;
 use alpha_client::platform::ReleaseKeys;
 use alpha_client::tls::{self, InstanceSans};
-use alpha_client::{
-    AttestReply, AttestRequest, Client, DerivedKey, Identity, Pin, Secret, TimeProvider,
-};
+use alpha_client::{AttestReply, Client, DerivedKey, Identity, Pin, Secret, TimeProvider};
 use alpha_core::{AppId, ComposeHash, MAX_INIT_DATA};
 use base64::Engine;
 use base64::prelude::{BASE64_STANDARD, BASE64_URL_SAFE_NO_PAD};
@@ -712,23 +710,16 @@ impl Runtime {
             None,
             self.time.clone(),
         )?;
-        let nonce = kms.attest_nonce().await?;
-        let nonce: [u8; 32] = alpha_client::decode("nonce", &nonce.nonce)?
-            .try_into()
-            .map_err(|_| alpha_client::Error::Invalid("nonce is not 32 bytes".into()))?;
-        let report_data = alpha_attest::report_data(&self.spki, &nonce, None);
-        let source = self.evidence.clone();
-        let quote = tokio::task::spawn_blocking(move || source(&report_data));
-        let evidence = tokio::time::timeout(QUOTE_TIMEOUT, quote)
-            .await
-            .map_err(|_| Error::TimedOut)?
-            .map_err(|e| Error::Evidence(e.to_string()))?
-            .map_err(Error::Evidence)?;
-        let reply = kms
-            .attest(&AttestRequest {
-                runtime_pubkey: BASE64_URL_SAFE_NO_PAD.encode(&self.spki),
-                nonce: BASE64_URL_SAFE_NO_PAD.encode(nonce),
-                evidence: evidence.clone(),
+        let (reply, evidence, nonce) = kms
+            .attest(&self.spki, async |nonce| {
+                let report_data = alpha_attest::report_data(&self.spki, &nonce, None);
+                let source = self.evidence.clone();
+                let quote = tokio::task::spawn_blocking(move || source(&report_data));
+                tokio::time::timeout(QUOTE_TIMEOUT, quote)
+                    .await
+                    .map_err(|_| Error::TimedOut)?
+                    .map_err(|e| Error::Evidence(e.to_string()))?
+                    .map_err(Error::Evidence)
             })
             .await?;
         Ok((self.accept(reply, pin)?, evidence, nonce))

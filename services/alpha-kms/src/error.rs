@@ -87,6 +87,12 @@ impl From<sqlx::Error> for ApiError {
     }
 }
 
+impl From<alpha_client::Error> for ApiError {
+    fn from(e: alpha_client::Error) -> Self {
+        Self::internal(e.to_string())
+    }
+}
+
 impl From<alpha_attest::AppraisalError> for ApiError {
     fn from(e: alpha_attest::AppraisalError) -> Self {
         Self::new(e.code(), e.to_string())
