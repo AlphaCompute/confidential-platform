@@ -95,6 +95,6 @@ impl From<alpha_attest::AppraisalError> for ApiError {
 
 impl From<alpha_core::RegistrationError> for ApiError {
     fn from(e: alpha_core::RegistrationError) -> Self {
-        Self::new(e.code(), e.to_string())
+        Self::new("malformed", e.to_string())
     }
 }

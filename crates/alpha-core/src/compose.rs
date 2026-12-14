@@ -107,12 +107,6 @@ pub enum RegistrationError {
     TooDeep,
 }
 
-impl RegistrationError {
-    pub fn code(&self) -> &'static str {
-        "malformed"
-    }
-}
-
 pub fn check_registration(compose: &str, app_id: AppId) -> Result<ComposeHash, RegistrationError> {
     let value: Value = serde_json::from_str(compose)?;
     let object = value.as_object().ok_or(RegistrationError::NotObject)?;
@@ -287,7 +281,6 @@ mod tests {
                 other => panic!("{dir}: unexpected {other}"),
             };
             assert_eq!(kind, expected["error"], "{dir}");
-            assert_eq!(err.code(), "malformed");
         }
     }
 
