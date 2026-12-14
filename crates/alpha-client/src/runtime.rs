@@ -5,21 +5,24 @@
 
 use std::fmt::Display;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use alpha_attest::AttestationResult;
 use alpha_core::{AppId, ComposeHash, OrgId};
+use axum::Router;
 use http_body_util::{BodyExt, Empty};
 use hyper::body::Bytes;
 use hyper::{Method, Request, StatusCode};
 use hyper_util::rt::TokioIo;
+use rustls::pki_types::CertificateDer;
 use serde::Deserialize;
-use tokio::net::UnixStream;
+use tokio::net::{TcpListener, UnixStream};
 use tokio::time::{Instant, timeout};
 use zeroize::Zeroizing;
 
-use crate::tls::InstanceCert;
 pub use crate::tls::RuntimeIdentity;
+use crate::tls::{self, InstanceCert};
 use crate::{Error, decode};
 
 pub const SOCKET_PATH: &str = "/run/alpha/runtime.sock";
@@ -42,6 +45,7 @@ fn valid_secret_name(name: &str) -> bool {
 }
 
 /// A client for one `alpha-runtime` unix socket, usually `/run/alpha/runtime.sock`.
+#[derive(Debug)]
 pub struct RuntimeSocket {
     path: PathBuf,
 }
@@ -148,7 +152,7 @@ impl RuntimeSocket {
     }
 
     /// Polls `/healthz` every two seconds until the runtime reports this Instance attested.
-    pub async fn wait_attested(&self) {
+    pub(crate) async fn wait_attested(&self) {
         loop {
             if matches!(self.healthz().await, Ok(health) if health.attested) {
                 return;
@@ -190,7 +194,7 @@ const GIVE_UP_AFTER: Duration = Duration::from_secs(600);
 /// runtime, where one failed or stuck call must not end a service whose Revision is still
 /// allowed: the service keeps what it read and tries again thirty seconds later, and stops
 /// only when ten minutes have passed since `rest` last succeeded.
-pub async fn refresh_forever<F, E>(
+pub(crate) async fn refresh_forever<F, E>(
     runtime: &RuntimeSocket,
     cert: &InstanceCert,
     rest: impl FnMut(RuntimeIdentity) -> F,
@@ -239,6 +243,115 @@ where
         }
         crate::warn!("refresh_failed");
         delay = RETRY_AFTER;
+    }
+}
+
+/// Which peers an [`Instance`] Endpoint accepts.
+#[derive(Clone, Copy, Debug)]
+pub enum Clients {
+    /// No client certificate is requested.
+    Any,
+    /// A client certificate is requested, not required; one that is presented must chain to the
+    /// KMS CA.
+    Kms,
+}
+
+/// An attested Instance: the runtime socket, the identity it served, the Endpoint's leaf and
+/// the KMS CA.
+#[derive(Debug)]
+pub struct Instance {
+    socket: RuntimeSocket,
+    identity: RuntimeIdentity,
+    cert: Arc<InstanceCert>,
+    kms_ca: CertificateDer<'static>,
+}
+
+impl Instance {
+    /// Waits until the runtime reports this Instance attested, then takes its identity.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the runtime does not serve the identity, or when the identity's
+    /// leaf or certificate chain is unusable.
+    pub async fn attested(socket: RuntimeSocket) -> Result<Self, Error> {
+        socket.wait_attested().await;
+        let identity = socket
+            .identity()
+            .await
+            .map_err(|e| Error::Invalid(format!("identity: {e}")))?;
+        crate::info!(
+            "attested",
+            app_id = identity.app_id,
+            revision = &identity.compose_hash,
+        );
+        let cert = Arc::new(
+            InstanceCert::new(&identity).map_err(|e| Error::Invalid(format!("tls: {e}")))?,
+        );
+        let kms_ca = tls::kms_ca(&identity).map_err(|e| Error::Invalid(format!("kms ca: {e}")))?;
+        Ok(Self {
+            socket,
+            identity,
+            cert,
+            kms_ca,
+        })
+    }
+
+    #[must_use]
+    pub fn socket(&self) -> &RuntimeSocket {
+        &self.socket
+    }
+
+    #[must_use]
+    pub fn identity(&self) -> &RuntimeIdentity {
+        &self.identity
+    }
+
+    #[must_use]
+    pub fn cert(&self) -> &Arc<InstanceCert> {
+        &self.cert
+    }
+
+    #[must_use]
+    pub fn kms_ca(&self) -> &CertificateDer<'static> {
+        &self.kms_ca
+    }
+
+    /// Serves `app` on `listener` over TLS until SIGTERM or ctrl-c, then drains. Meanwhile
+    /// [`refresh_forever`] keeps the leaf current and hands each fresh identity to `rest`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the TLS configuration or the SIGTERM handler cannot be set up, or
+    /// when the refresh loop gives up; the server has drained by then.
+    pub async fn serve<F, E>(
+        &self,
+        listener: TcpListener,
+        clients: Clients,
+        app: Router,
+        rest: impl FnMut(RuntimeIdentity) -> F,
+    ) -> Result<(), Error>
+    where
+        F: Future<Output = Result<(), E>>,
+        E: Display,
+    {
+        let config = match clients {
+            Clients::Any => tls::server_config(self.cert.clone())?,
+            Clients::Kms => tls::mtls_server_config(self.cert.clone(), self.kms_ca.clone())?,
+        };
+        let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+            .map_err(|e| Error::Connect(format!("sigterm: {e}")))?;
+        let mut outcome = Ok(());
+        tls::serve(listener, config, app, async {
+            tokio::select! {
+                _ = term.recv() => {}
+                _ = tokio::signal::ctrl_c() => {}
+                failed = refresh_forever(&self.socket, &self.cert, rest) => {
+                    outcome = Err(Error::Connect(format!("refresh: {failed}")));
+                }
+            }
+        })
+        .await;
+        outcome
     }
 }
 

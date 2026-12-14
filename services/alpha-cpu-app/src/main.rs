@@ -6,11 +6,9 @@
 use std::error::Error;
 use std::sync::Arc;
 
-use alpha_client::runtime::{RuntimeIdentity, RuntimeSocket, refresh_forever};
-use alpha_client::tls::InstanceCert;
+use alpha_client::runtime::{Clients, Instance, RuntimeIdentity, RuntimeSocket};
 use alpha_cpu_app::{AppState, router};
 use tokio::net::TcpListener;
-use tokio::signal::unix::{SignalKind, signal};
 
 const PORT: u16 = 8443;
 
@@ -32,27 +30,15 @@ async fn nothing_else(_: RuntimeIdentity) -> Result<(), alpha_client::Error> {
 }
 
 async fn run() -> Result<(), Box<dyn Error>> {
-    let runtime = RuntimeSocket::default();
-    runtime.wait_attested().await;
-    let identity = runtime.identity().await?;
-    eprintln!(
-        "alpha-cpu-app: attested as app {} revision {}",
-        identity.app_id, identity.compose_hash
-    );
-    let cert = Arc::new(InstanceCert::new(&identity)?);
-    let tls_config = alpha_client::tls::server_config(cert.clone())?;
-    let app = router(Arc::new(AppState::new(RuntimeSocket::default(), &identity)));
+    let instance = Instance::attested(RuntimeSocket::default()).await?;
+    let app = router(Arc::new(AppState::new(
+        RuntimeSocket::default(),
+        instance.identity(),
+    )));
 
     let listener = TcpListener::bind(("0.0.0.0", PORT)).await?;
-    let mut term = signal(SignalKind::terminate())?;
-    let mut outcome = Ok(());
-    alpha_client::tls::serve(listener, tls_config, app, async {
-        tokio::select! {
-            _ = term.recv() => {}
-            _ = tokio::signal::ctrl_c() => {}
-            failed = refresh_forever(&runtime, &cert, nothing_else) => outcome = Err(failed.into()),
-        }
-    })
-    .await;
-    outcome
+    instance
+        .serve(listener, Clients::Any, app, nothing_else)
+        .await?;
+    Ok(())
 }

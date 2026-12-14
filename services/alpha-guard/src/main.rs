@@ -6,8 +6,7 @@
 
 use std::sync::Arc;
 
-use alpha_client::runtime::{RuntimeSocket, refresh_forever};
-use alpha_client::tls::InstanceCert;
+use alpha_client::runtime::{Clients, Instance, RuntimeSocket};
 use alpha_guard::{AppState, Config, Error, front_client, router};
 use tokio::net::TcpListener;
 use zeroize::Zeroizing;
@@ -39,29 +38,18 @@ async fn read_bearer(runtime: &RuntimeSocket) -> Result<Zeroizing<String>, Error
 
 async fn run() -> Result<(), Error> {
     let config = Config::from_env()?;
-    let runtime = RuntimeSocket::default();
-
-    runtime.wait_attested().await;
-    let identity = runtime
-        .identity()
+    let instance = Instance::attested(RuntimeSocket::default())
         .await
-        .map_err(|e| Error::internal(format!("identity: {e}")))?;
-    alpha_client::info!(
-        "attested",
-        app_id = identity.app_id,
-        revision = &identity.compose_hash,
-    );
-    let cert =
-        Arc::new(InstanceCert::new(&identity).map_err(|e| Error::internal(format!("tls: {e}")))?);
-    let kms_ca =
-        alpha_client::tls::kms_ca(&identity).map_err(|e| Error::internal(format!("tls: {e}")))?;
-    let tls_config = alpha_client::tls::mtls_server_config(cert.clone(), kms_ca.clone())
-        .map_err(|e| Error::internal(format!("tls: {e}")))?;
-    let front = front_client(kms_ca, config.inference_revisions.clone())?;
+        .map_err(|e| Error::internal(e.to_string()))?;
+    let runtime = instance.socket();
+    let front = front_client(
+        instance.kms_ca().clone(),
+        config.inference_revisions.clone(),
+    )?;
 
     let state = Arc::new(AppState {
         config,
-        inference_bearer: parking_lot::RwLock::new(read_bearer(&runtime).await?),
+        inference_bearer: parking_lot::RwLock::new(read_bearer(runtime).await?),
         front,
     });
     let app = alpha_client::metrics::serve(router(state.clone()))
@@ -71,20 +59,10 @@ async fn run() -> Result<(), Error> {
     let listener = TcpListener::bind(("0.0.0.0", PORT))
         .await
         .map_err(|e| Error::internal(format!("bind :{PORT}: {e}")))?;
-    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-        .map_err(|e| Error::internal(format!("sigterm: {e}")))?;
-    let mut outcome = Ok(());
-    alpha_client::tls::serve(listener, tls_config, app, async {
-        tokio::select! {
-            _ = term.recv() => {}
-            _ = tokio::signal::ctrl_c() => {}
-            failed = refresh_forever(&runtime, &cert, |_| refresh(&runtime, &state)) => {
-                outcome = Err(Error::internal(format!("refresh: {failed}")));
-            }
-        }
-    })
-    .await;
-    outcome
+    instance
+        .serve(listener, Clients::Kms, app, |_| refresh(runtime, &state))
+        .await
+        .map_err(|e| Error::internal(e.to_string()))
 }
 
 async fn refresh(runtime: &RuntimeSocket, state: &AppState) -> Result<(), Error> {

@@ -393,7 +393,7 @@ impl ResolvesClientCert for InstanceCert {
 
 /// The KMS CA: the last certificate of this Instance's own chain, which `alpha-runtime` already
 /// checked against the measured one, so a CA rotation needs only a restart.
-pub fn kms_ca(identity: &RuntimeIdentity) -> Result<CertificateDer<'static>, Error> {
+pub(crate) fn kms_ca(identity: &RuntimeIdentity) -> Result<CertificateDer<'static>, Error> {
     CertificateDer::pem_slice_iter(identity.certificate_chain.as_bytes())
         .last()
         .ok_or_else(|| Error::Invalid("certificate chain is empty".into()))?
