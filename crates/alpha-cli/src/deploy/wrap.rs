@@ -279,7 +279,7 @@ pub fn parse(bytes: &[u8]) -> Result<Plain, String> {
             all.len()
         )
     })?;
-    if !alpha_client::runtime::is_upstream_host(&endpoint.0) {
+    if !alpha_core::is_upstream_host(&endpoint.0) {
         return Err(format!(
             "services.{}: the published service is reached by name over the compose network; use dot-separated labels of 1 to 63 characters",
             endpoint.0

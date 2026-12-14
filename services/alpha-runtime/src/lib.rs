@@ -189,7 +189,7 @@ pub fn parse_upstream(text: Option<&str>) -> Result<Option<String>, Error> {
     let (host, port) = text
         .rsplit_once(':')
         .ok_or_else(|| refused("is not <service>:<port>"))?;
-    if !alpha_client::runtime::is_upstream_host(host) {
+    if !alpha_core::is_upstream_host(host) {
         return Err(refused("does not name a lowercase compose service"));
     }
     Some(port)

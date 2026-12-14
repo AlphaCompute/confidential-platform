@@ -348,7 +348,7 @@ impl FromRequestParts<Arc<AppState>> for AuthedCaller {
             }
             return app_instance(parts).map(|app| AuthedCaller(Some(app)));
         };
-        if alpha_client::bearer_matches(presented.as_bytes(), &state.secrets.read().caller_bearer) {
+        if alpha_core::bearer_matches(presented.as_bytes(), &state.secrets.read().caller_bearer) {
             return Ok(AuthedCaller(None));
         }
         keys::authenticate(&state.pool, &state.keys_key, presented)
@@ -368,7 +368,7 @@ impl FromRequestParts<Arc<AppState>> for Admin {
         parts: &mut Parts,
         state: &Arc<AppState>,
     ) -> Result<Self, Self::Rejection> {
-        if alpha_client::bearer_matches(
+        if alpha_core::bearer_matches(
             bearer(parts)?.as_bytes(),
             &state.secrets.read().admin_bearer,
         ) {

@@ -198,7 +198,7 @@ impl Relay<'_> {
                 .get("alpha-claim-session")
                 .map(|v| Sha256::digest(v.as_bytes()));
             let bound = matches!((presented, &self.found.session_sha256), (Some(p), Some(s))
-                if alpha_client::bearer_matches(&p, s));
+                if alpha_core::bearer_matches(&p, s));
             if !bound || self.found.rooted {
                 return Err(Error::SessionRefused);
             }

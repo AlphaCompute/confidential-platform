@@ -339,21 +339,6 @@ impl NodeEvidence {
     }
 }
 
-/// A presented bearer against the expected one, compared by SHA-256 digest in constant time so
-/// neither the value nor its length shows in the timing. An empty expected bearer matches nothing:
-/// a Secret stored empty must not open the route to an empty token.
-pub fn bearer_matches(presented: &[u8], expected: &[u8]) -> bool {
-    use sha2::{Digest, Sha256};
-    if expected.is_empty() {
-        return false;
-    }
-    let (a, b) = (Sha256::digest(presented), Sha256::digest(expected));
-    a.iter()
-        .zip(b.iter())
-        .fold(0u8, |diff, (x, y)| diff | (x ^ y))
-        == 0
-}
-
 pub fn decode(field: &str, text: &str) -> Result<Vec<u8>, Error> {
     BASE64_URL_SAFE_NO_PAD
         .decode(text)
@@ -807,20 +792,6 @@ pub async fn fetch_node_evidence(
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn a_bearer_matches_only_itself() {
-        assert!(super::bearer_matches(b"right", b"right"));
-        assert!(!super::bearer_matches(b"right", b"wrong"));
-        assert!(!super::bearer_matches(b"right", b"right-longer"));
-        assert!(!super::bearer_matches(b"", b"right"));
-    }
-
-    #[test]
-    fn an_empty_expected_bearer_matches_nothing() {
-        assert!(!super::bearer_matches(b"", b""));
-        assert!(!super::bearer_matches(b"right", b""));
-    }
-
     use super::*;
 
     fn round_trip(text: &str) -> serde_json::Result<String> {

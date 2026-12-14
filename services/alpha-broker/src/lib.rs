@@ -239,7 +239,7 @@ fn bearer(parts: &Parts, expected: &[u8]) -> Result<(), Error> {
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
         .ok_or(Error::Unauthorized)?;
-    if alpha_client::bearer_matches(presented.as_bytes(), expected) {
+    if alpha_core::bearer_matches(presented.as_bytes(), expected) {
         Ok(())
     } else {
         Err(Error::Unauthorized)

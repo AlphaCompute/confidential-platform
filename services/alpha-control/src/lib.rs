@@ -265,7 +265,7 @@ impl FromRequestParts<Arc<AppState>> for Caller {
             .and_then(|v| v.strip_prefix("Bearer "))
             .ok_or(Error::Unauthorized)?;
         let hash: [u8; 32] = Sha256::digest(presented.as_bytes()).into();
-        if alpha_client::bearer_matches(&hash, &state.operator_token_sha256) {
+        if alpha_core::bearer_matches(&hash, &state.operator_token_sha256) {
             return Ok(Caller::Operator);
         }
         sqlx::query_as(
