@@ -767,9 +767,9 @@ impl Runtime {
                 keys,
             } => (url, *min_version, keys),
         };
-        let fetched = alpha_client::platform::fetch_signed(url)
+        let fetched = alpha_client::platform::fetch_verified(url, keys, self.now())
             .await
-            .and_then(|signed| alpha_client::platform::verify(&signed, keys, self.now()));
+            .map(|(_, doc)| doc);
         let mut accepted = self.accepted.lock();
         let current = accepted.as_ref().map(|(version, _)| *version);
         let newer = |version: u64| current.map_or(version >= min_version, |v| version > v);

@@ -98,11 +98,11 @@ pub async fn apply(node: &Node, verified: Verified) -> Result<(), ApiError> {
 }
 
 pub async fn reload(node: &Node) -> Result<(), ApiError> {
-    let signed = alpha_client::platform::fetch_signed(node.platform_document_url())
+    let (signed, document) = node
+        .fetch_platform()
         .await
-        .map_err(|e| ApiError::internal(e.to_string()))?;
-    let verified =
-        verify(signed, node).map_err(|e| ApiError::internal(format!("platform document: {e}")))?;
+        .map_err(|e| ApiError::internal(format!("platform document: {e}")))?;
+    let verified = Verified { document, signed };
     if !node.has_database() {
         node.remember_platform(verified.document);
         return Ok(());

@@ -200,8 +200,16 @@ impl Node {
         &self.config.kms_endpoints
     }
 
-    pub(crate) fn platform_document_url(&self) -> &str {
-        &self.config.platform_document_url
+    pub(crate) async fn fetch_platform(
+        &self,
+    ) -> Result<(alpha_client::platform::SignedDocument, PlatformDocument), alpha_client::Error>
+    {
+        alpha_client::platform::fetch_verified(
+            &self.config.platform_document_url,
+            &self.release_keys,
+            self.now(),
+        )
+        .await
     }
 
     pub(crate) fn verify_platform(

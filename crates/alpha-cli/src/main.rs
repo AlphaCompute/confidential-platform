@@ -448,8 +448,8 @@ async fn platform_document(config: &Config, now: SystemTime) -> Result<PlatformD
         config.platform_document_url.as_deref(),
         "platform-document-url",
     )?;
-    let signed = alpha_client::platform::fetch_signed(url).await?;
-    let doc = alpha_client::platform::verify(&signed, &alpha_cli::release_keys()?, now)?;
+    let (signed, doc) =
+        alpha_client::platform::fetch_verified(url, &alpha_cli::release_keys()?, now).await?;
     let state = alpha_cli::platform::state_file()?;
     alpha_cli::platform::remember(&state, url, &signed.document, doc.version)?;
     Ok(doc)

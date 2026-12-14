@@ -313,11 +313,13 @@ pub(crate) async fn platform(state: &AppState) -> Result<(i64, PlatformDocument)
         alpha_client::warn!("platform_document_unavailable", error = e.kind());
         Error::Unavailable("the platform document is unavailable".into())
     };
-    let signed = alpha_client::platform::fetch_signed(&state.platform_document_url)
-        .await
-        .map_err(unavailable)?;
-    let document = alpha_client::platform::verify(&signed, &state.release_keys, SystemTime::now())
-        .map_err(unavailable)?;
+    let (_, document) = alpha_client::platform::fetch_verified(
+        &state.platform_document_url,
+        &state.release_keys,
+        SystemTime::now(),
+    )
+    .await
+    .map_err(unavailable)?;
     let version = i64::try_from(document.version)
         .map_err(|_| Error::Unavailable("platform document version overflows".into()))?;
     // Read first, so a create under the current version takes no row lock.
