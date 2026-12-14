@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use alpha_client::{Pin, system_time_provider, tls};
+use alpha_client::{Pin, tls};
 use alpha_core::AppId;
 use reqwest::Method;
 use serde_json::{Value, json};
@@ -34,11 +34,8 @@ pub async fn send_to(
     let (sans, _) = verify::app_leaf(url, app, kms_ca_pem).await?;
     let ca = tls::cert_from_pem(kms_ca_pem).map_err(|e| e.to_string())?;
     let pin = Pin::CaAndInstanceRevisions(ca, vec![sans.compose_hash], None);
-    let http = reqwest::Client::builder()
-        .tls_backend_preconfigured(
-            tls::client_config(Some(pin), None, system_time_provider())
-                .map_err(|e| e.to_string())?,
-        )
+    let http = alpha_client::pinned_client(Some(pin))
+        .map_err(|e| e.to_string())?
         .timeout(REQUEST_TIMEOUT)
         .build()
         .map_err(|e| format!("http client: {e}"))?;

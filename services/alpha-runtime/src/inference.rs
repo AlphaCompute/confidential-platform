@@ -5,7 +5,7 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use alpha_client::tls::{self, Pin};
+use alpha_client::tls::Pin;
 use axum::body::{Body, HttpBody};
 use axum::extract::{Request, State};
 use axum::http::{HeaderMap, HeaderName, StatusCode, header};
@@ -57,17 +57,14 @@ impl Forwarder {
             .last()
             .and_then(|a| a.certified.cert.last().cloned())
             .ok_or(Error::NotAttested)?;
-        let config = tls::renewing_client_config(
+        let builder = alpha_client::renewing_client(
             Pin::CaAndInstanceRevisions(ca, front.revisions, None),
             Arc::new(CurrentLeaf(runtime.clone())),
             runtime.time.clone(),
         )?;
         // No overall timeout: the front bounds a completion itself, and any shorter bound here
         // would cut a long stream.
-        let client = reqwest::Client::builder()
-            .tls_backend_preconfigured(config)
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
+        let client = builder
             .connect_timeout(CONNECT)
             .build()
             .map_err(|e| Error::Socket(format!("inference client: {e}")))?;

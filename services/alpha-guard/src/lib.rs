@@ -106,16 +106,8 @@ pub fn front_client(
     kms_ca: CertificateDer<'static>,
     revisions: Vec<ComposeHash>,
 ) -> Result<reqwest::Client, Error> {
-    let tls = alpha_client::tls::client_config(
-        Some(Pin::CaAndInstanceRevisions(kms_ca, revisions, None)),
-        None,
-        alpha_client::system_time_provider(),
-    )
-    .map_err(|e| Error::internal(format!("front tls: {e}")))?;
-    reqwest::Client::builder()
-        .tls_backend_preconfigured(tls)
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
+    alpha_client::pinned_client(Some(Pin::CaAndInstanceRevisions(kms_ca, revisions, None)))
+        .map_err(|e| Error::internal(format!("front tls: {e}")))?
         .timeout(JUDGE_TIMEOUT)
         .build()
         .map_err(|e| Error::internal(format!("front client: {e}")))

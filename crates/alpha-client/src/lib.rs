@@ -464,6 +464,40 @@ pub fn http() -> reqwest::ClientBuilder {
         .timeout(REQUEST_TIMEOUT)
 }
 
+/// A builder for a connection pinned to `pin` (none: any chain, as the caller then checks the
+/// peer itself). It follows no redirect, which would leave the pinned peer, and uses no proxy.
+/// It sets no timeout: each caller picks its own.
+///
+/// # Errors
+/// Fails when `pin` is malformed.
+pub fn pinned_client(pin: Option<Pin>) -> Result<reqwest::ClientBuilder, Error> {
+    Ok(outbound(tls::client_config(
+        pin,
+        None,
+        system_time_provider(),
+    )?))
+}
+
+/// As [`pinned_client`], presenting whatever `cert` resolves at each handshake, with `time` as
+/// the clock certificate validity is judged by.
+///
+/// # Errors
+/// Fails when `pin` is malformed.
+pub fn renewing_client(
+    pin: Pin,
+    cert: Arc<dyn rustls::client::ResolvesClientCert>,
+    time: TimeProvider,
+) -> Result<reqwest::ClientBuilder, Error> {
+    Ok(outbound(tls::renewing_client_config(pin, cert, time)?))
+}
+
+fn outbound(config: rustls::ClientConfig) -> reqwest::ClientBuilder {
+    reqwest::Client::builder()
+        .tls_backend_preconfigured(config)
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+}
+
 /// A redirect would leave the pinned peer.
 fn pinned_http(config: rustls::ClientConfig) -> reqwest::ClientBuilder {
     http()

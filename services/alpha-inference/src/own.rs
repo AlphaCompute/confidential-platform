@@ -98,16 +98,8 @@ impl Server {
         leaf: Arc<dyn ResolvesClientCert>,
         completion_timeout: Duration,
     ) -> Result<Self, Error> {
-        let tls = alpha_client::tls::renewing_client_config(
-            pin,
-            leaf,
-            alpha_client::system_time_provider(),
-        )
-        .map_err(|e| Error::internal(format!("model server tls: {e}")))?;
-        let client = reqwest::Client::builder()
-            .tls_backend_preconfigured(tls)
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
+        let client = alpha_client::renewing_client(pin, leaf, alpha_client::system_time_provider())
+            .map_err(|e| Error::internal(format!("model server tls: {e}")))?
             .timeout(completion_timeout)
             .tls_info(true)
             .build()
