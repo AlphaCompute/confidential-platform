@@ -34,6 +34,7 @@ use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
+use serde::de::DeserializeOwned;
 use serde_json::json;
 use sqlx::PgPool;
 use zeroize::Zeroizing;
@@ -225,6 +226,10 @@ impl IntoResponse for Error {
         let (status, body) = self.envelope();
         (status, Json(body)).into_response()
     }
+}
+
+pub(crate) fn parse_body<T: DeserializeOwned>(body: &[u8]) -> Result<T, Error> {
+    serde_json::from_slice(body).map_err(|e| Error::Malformed(format!("body: {e}")))
 }
 
 pub fn random<const N: usize>() -> Result<[u8; N], Error> {

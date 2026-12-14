@@ -27,7 +27,7 @@ use alpha_channel::member::{MemberDocument, parse_grant};
 use alpha_core::context;
 
 use crate::channel::Sealed;
-use crate::connect::{parse_body, spend, verify};
+use crate::connect::{spend, verify};
 use crate::oauth::{self, Entry, Provider, RefreshError};
 use crate::{AppState, AuthedCorpus, AuthedInstance, Error, store};
 
@@ -232,7 +232,7 @@ pub async fn proxy(
     instance: AuthedInstance,
     body: Bytes,
 ) -> Result<Relayed, Error> {
-    let request: ProxyRequest = parse_body(&body)?;
+    let request: ProxyRequest = crate::parse_body(&body)?;
     let url = parse_url(&request.url)?;
     let id = request.connection_id;
     let member = granted(&state, &instance.aud, &request.grant, id).await?;
@@ -274,7 +274,7 @@ pub async fn write(
     sealed: Sealed,
 ) -> Response {
     let result = async {
-        let signed: SignedWrite = parse_body(&sealed.plaintext)?;
+        let signed: SignedWrite = sealed.json()?;
         let (member, document) = verify(
             context::CONNECTOR_WRITE,
             &signed.document,
