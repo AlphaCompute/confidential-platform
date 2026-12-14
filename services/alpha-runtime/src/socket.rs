@@ -93,7 +93,7 @@ async fn key(
 pub fn healthz_json(runtime: &Runtime) -> Value {
     json!({
         "attested": runtime.attested().is_some(),
-        "cert_not_after": runtime.last().map(|a| alpha_client::log::rfc3339(a.not_after)),
+        "cert_not_after": runtime.last().map(|a| chrono::DateTime::<chrono::Utc>::from(a.not_after).to_rfc3339_opts(chrono::SecondsFormat::Secs, true)),
     })
 }
 
