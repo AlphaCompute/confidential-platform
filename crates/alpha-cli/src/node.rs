@@ -166,12 +166,9 @@ pub async fn bootstrap(
         &serde_json::to_vec(&body).map_err(|e| e.to_string())?,
     )
     .map_err(|e| e.to_string())?;
-    let reply = client
-        .bootstrap(&BootstrapRequest { body_hpke })
+    let payload = client
+        .bootstrap(&BootstrapRequest { body_hpke }, &node.runtime_spki)
         .await
-        .map_err(|e| e.to_string())?;
-    let payload = reply
-        .verify(&node.runtime_spki)
         .map_err(|e| e.to_string())?;
     if payload.shares_hpke.len() != 3 {
         return Err(format!(

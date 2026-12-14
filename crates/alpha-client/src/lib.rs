@@ -341,7 +341,7 @@ pub struct BootstrapPayload {
 
 impl BootstrapReply {
     /// ECDSA P-256 (r‖s) by the node's runtime key over `signing_digest(NODE_BOOTSTRAP, payload)`.
-    pub fn verify(&self, runtime_spki: &[u8]) -> Result<BootstrapPayload, Error> {
+    fn verify(&self, runtime_spki: &[u8]) -> Result<BootstrapPayload, Error> {
         let refuse = |m: &str| Error::Invalid(format!("bootstrap reply: {m}"));
         if self.signature.algorithm != "ecdsa-p256" {
             return Err(refuse("algorithm is not ecdsa-p256"));
@@ -642,8 +642,17 @@ impl Client {
 
     // Node API; the evidence route is [`fetch_node_evidence`], the pin comes from its reply.
 
-    pub async fn bootstrap(&self, body: &BootstrapRequest) -> Result<BootstrapReply, Error> {
-        self.post("/v1/node/bootstrap", body).await
+    /// The payload of the reply, accepted only when the node's runtime key signed it.
+    ///
+    /// # Errors
+    /// Fails when the call fails or the signature does not verify under `runtime_spki`.
+    pub async fn bootstrap(
+        &self,
+        body: &BootstrapRequest,
+        runtime_spki: &[u8],
+    ) -> Result<BootstrapPayload, Error> {
+        let reply: BootstrapReply = self.post("/v1/node/bootstrap", body).await?;
+        reply.verify(runtime_spki)
     }
 
     pub async fn unseal(&self, body: &UnsealRequest) -> Result<UnsealReply, Error> {
