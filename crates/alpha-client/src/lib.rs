@@ -515,19 +515,11 @@ pub struct Client {
 
 impl Client {
     pub fn new(endpoints: Vec<String>, pin: Pin) -> Result<Self, Error> {
-        Self::with_identity(endpoints, pin, None)
+        Self::configured(endpoints, pin, None, system_time_provider())
     }
 
-    pub fn with_identity(
-        endpoints: Vec<String>,
-        pin: Pin,
-        identity: Option<Identity>,
-    ) -> Result<Self, Error> {
-        Self::configured(endpoints, pin, identity, system_time_provider())
-    }
-
-    /// Everything the constructors above default: `time` is the clock the server's
-    /// certificate validity is judged by.
+    /// Everything `new` defaults: `identity` is the client's own certificate, `time` the clock the
+    /// server's certificate validity is judged by.
     pub fn configured(
         endpoints: Vec<String>,
         pin: Pin,
@@ -646,10 +638,6 @@ impl Client {
     pub async fn derive_key(&self, purpose: &str) -> Result<DerivedKey, Error> {
         self.post("/v1/keys/derive", &json!({ "purpose": purpose }))
             .await
-    }
-
-    pub async fn register_revision(&self, body: &Signed) -> Result<RevisionRegistered, Error> {
-        self.post("/v1/revisions", body).await
     }
 
     // Node API; the evidence route is [`fetch_node_evidence`], the pin comes from its reply.

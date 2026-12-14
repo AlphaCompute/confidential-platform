@@ -1,7 +1,7 @@
 //! `alpha deploy`: the tenant's YAML → `app-compose.json` in Phala's form → registered as a
 //! Revision under the admin key → shroud-go's deploy route under the organization's API key.
 
-use alpha_client::{Client, sign};
+use alpha_client::{Client, RevisionRegistered, sign};
 use alpha_core::{AppId, ComposeHash, KeyId, check_registration, context, phala};
 use ed25519_dalek::SigningKey;
 use reqwest::Method;
@@ -317,8 +317,8 @@ pub async fn deploy_revision(
     wait: Option<(Duration, &str)>,
 ) -> Result<Value, String> {
     let signed = sign(context::REVISION, revision, key_id, key).map_err(|e| e.to_string())?;
-    let revision = client
-        .register_revision(&signed)
+    let revision: RevisionRegistered = client
+        .request(Method::POST, "/v1/revisions", Some(&json!(signed)))
         .await
         .map_err(|e| e.to_string())?;
     let Some(shroud) = shroud else {

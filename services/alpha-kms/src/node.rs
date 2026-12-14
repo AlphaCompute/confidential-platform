@@ -435,5 +435,11 @@ fn join_client(
         chain: vec![cert],
         pkcs8: node.runtime_pkcs8().to_vec(),
     };
-    Client::with_identity(vec![endpoint.to_owned()], pin, Some(identity)).map_err(internal)
+    Client::configured(
+        vec![endpoint.to_owned()],
+        pin,
+        Some(identity),
+        alpha_client::system_time_provider(),
+    )
+    .map_err(internal)
 }
