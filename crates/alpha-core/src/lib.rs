@@ -22,7 +22,7 @@ pub mod signing;
 
 pub use compose::{
     ComposeHash, ParseComposeHashError, RegistrationError, check_registration, compose_hash,
-    has_sha256_digest, hex_bytes,
+    hex_bytes,
 };
 pub use id::{AppId, KeyId, OrgId, PrincipalId, RequestId, SecretId};
 pub use initdata::{InitData, InitDataError, MAX_INIT_DATA, guest_pull};

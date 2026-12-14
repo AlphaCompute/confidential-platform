@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use alpha_client::runtime::PROBE_PORT;
-use alpha_core::{AppId, ComposeHash, InitData, has_sha256_digest};
+use alpha_core::{AppId, ComposeHash, InitData, hex_bytes};
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use flate2::Compression;
@@ -249,14 +249,14 @@ fn template_mut(spec: &mut Mapping) -> Result<&mut Mapping, String> {
 /// repository off the lowercase grammar may reach the node rewritten, and the rules compare the
 /// pulled reference with the policy's byte for byte.
 fn fully_qualified(image: &str) -> bool {
-    let Some((name, _)) = image.rsplit_once("@sha256:") else {
+    let Some((name, digest)) = image.rsplit_once("@sha256:") else {
         return false;
     };
     let Some((registry, repository)) = name.split_once('/') else {
         return false;
     };
     let (host, port) = registry.split_once(':').unwrap_or((registry, "0"));
-    has_sha256_digest(image)
+    hex_bytes::<32>(digest).is_some()
         && (host.contains('.') || registry.contains(':') || host == "localhost")
         && host.split('.').all(|label| {
             !label.is_empty()
