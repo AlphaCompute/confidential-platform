@@ -23,9 +23,53 @@ use zeroize::Zeroizing;
 use crate::audit::Audit;
 use crate::body::Body;
 use crate::error::ApiError;
-use crate::instance::load_revision;
 use crate::keys::{self, Chain, SignatureObject};
-use crate::{Intermediates, Node, certs, rfc3339};
+use crate::{Intermediates, Node, rfc3339};
+
+/// A `revisions` row with what the checks need; exactly one of `compose` and `init_data` is set.
+pub struct RevisionRow {
+    pub app_id: Uuid,
+    pub org_id: Uuid,
+    pub compose: Option<String>,
+    pub init_data: Option<String>,
+    pub created_by_key: Uuid,
+    pub signature: Value,
+    pub created_at: DateTime<Utc>,
+    pub revoked_at: Option<DateTime<Utc>>,
+}
+
+impl RevisionRow {
+    /// The signed bytes and the document their signature covers.
+    pub(crate) fn signed(&self, compose_hash: ComposeHash) -> Result<(&str, Value), ApiError> {
+        match (&self.compose, &self.init_data) {
+            (Some(compose), None) => Ok((
+                compose,
+                json!({ "app_id": self.app_id, "compose": compose }),
+            )),
+            (None, Some(init_data)) => Ok((
+                init_data,
+                json!({ "app_id": self.app_id, "init_data": init_data, "digest": compose_hash }),
+            )),
+            _ => Err(ApiError::signature_invalid(
+                "revision is neither a compose nor an init-data",
+            )),
+        }
+    }
+}
+
+pub async fn load_revision(
+    exec: impl sqlx::PgExecutor<'_>,
+    compose_hash: ComposeHash,
+) -> Result<Option<RevisionRow>, ApiError> {
+    Ok(sqlx::query_as!(
+        RevisionRow,
+        "select app_id, org_id, compose, init_data, created_by_key, signature, created_at, revoked_at
+         from revisions where compose_hash = $1",
+        compose_hash.as_bytes().as_slice()
+    )
+    .fetch_optional(exec)
+    .await?)
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -72,7 +116,7 @@ async fn authorize(
     let signer = doc.as_deref().and_then(|d| d.signer.as_ref());
     keys::check_shape(&body.signature)?;
     let chain = keys::verify_signed(
-        &node.pool,
+        node.executor(),
         &keys.tenant_kek_root,
         &body.signature,
         ctx,
@@ -121,7 +165,7 @@ async fn denied(node: &Node, key_id: Option<KeyId>, action: &str, error: &ApiErr
         details: error.details(),
         evidence_sha256: None,
     }
-    .insert(&node.pool)
+    .insert(node.executor())
     .await;
 }
 
@@ -134,20 +178,7 @@ fn receipted(
     let Value::Object(mut fields) = response else {
         return Err(ApiError::internal("a Control response is not an object"));
     };
-    let leaf = certs::pem(&node.server_cert.leaf_der()?);
-    // Read after the leaf, so a renewal in between cannot put issued_at before its notBefore.
-    let issued_at = node.now();
-    let receipt = alpha_channel::receipt::issue(
-        &node.runtime_key,
-        leaf,
-        route,
-        request,
-        Value::Object(fields.clone()),
-        issued_at,
-    )
-    .map_err(|e| ApiError::internal(format!("receipt: {e}")))?;
-    let receipt =
-        serde_json::to_value(receipt).map_err(|e| ApiError::internal(format!("receipt: {e}")))?;
+    let receipt = node.receipt(route, request, Value::Object(fields.clone()))?;
     fields.insert("receipt".into(), receipt);
     Ok(Value::Object(fields))
 }
@@ -243,7 +274,7 @@ pub async fn register_revision(
         let (compose_hash, app_id, compose, init_data) =
             revision_payload(&body.payload, doc.as_deref())?;
         let org_id = chain.key.org_id;
-        let mut tx = node.pool.begin().await?;
+        let mut tx = node.begin().await?;
         if let Some(existing) = load_revision(&mut *tx, compose_hash).await? {
             if existing.org_id != org_id {
                 return Err(ApiError::not_found("no such revision"));
@@ -336,7 +367,7 @@ pub async fn revoke_revision(
         }
         let at = within_window(p.issued_at, node.now_utc())?;
         let chain = authorize(&node, &keys, context::CONTROL, &body, at).await?;
-        let mut tx = node.pool.begin().await?;
+        let mut tx = node.begin().await?;
         let revision = load_revision(&mut *tx, p.compose_hash)
             .await?
             .filter(|r| r.org_id == chain.key.org_id)
@@ -454,7 +485,7 @@ pub async fn put_secret(
             ));
         }
         let app_ids: Vec<Uuid> = p.app_ids.iter().map(|a| Uuid::from(*a)).collect();
-        let mut tx = node.pool.begin().await?;
+        let mut tx = node.begin().await?;
         sqlx::query!(
             "select pg_advisory_xact_lock(hashtext($1))",
             format!("{org_id}/{name}")
@@ -549,7 +580,7 @@ pub async fn delete_secret(
         let at = within_window(p.issued_at, node.now_utc())?;
         let chain = authorize(&node, &keys, context::CONTROL, &body, at).await?;
         let org_id = chain.key.org_id;
-        let mut tx = node.pool.begin().await?;
+        let mut tx = node.begin().await?;
         sqlx::query!(
             "select pg_advisory_xact_lock(hashtext($1))",
             format!("{org_id}/{name}")
@@ -670,7 +701,7 @@ async fn register_endorsed_key(
     let at = within_window(p.issued_at, node.now_utc())?;
     let chain = authorize(node, keys, context::PRINCIPAL_KEY, body, at).await?;
     let id: Uuid = KeyId::mint().into();
-    let mut tx = node.pool.begin().await?;
+    let mut tx = node.begin().await?;
     let inserted = sqlx::query_scalar!(
         "insert into principal_keys (id, org_id, principal_id, public_key, document, registered_by_key, signature)
          values ($1, $2, $3, $4, $5, $6, $7) returning created_at",
@@ -727,7 +758,7 @@ async fn register_root_key(
         .map_err(|e| ApiError::malformed(format!("payload: {e}")))?;
     keys::verify_signature(&spki, &digest, &body.signature, signer)?;
     let org_id = Uuid::from(p.org_id);
-    let mut tx = node.pool.begin().await?;
+    let mut tx = node.begin().await?;
     sqlx::query!(
         "select pg_advisory_xact_lock(hashtext($1))",
         org_id.to_string()
@@ -845,7 +876,7 @@ pub async fn revoke_key(
         }
         let at = within_window(p.issued_at, node.now_utc())?;
         let chain = authorize(&node, &keys, context::CONTROL, &body, at).await?;
-        let mut tx = node.pool.begin().await?;
+        let mut tx = node.begin().await?;
         let target = keys::load_key(&mut *tx, p.key_id.into())
             .await?
             .filter(|k| k.org_id == chain.key.org_id)

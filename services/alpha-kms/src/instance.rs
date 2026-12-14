@@ -27,10 +27,10 @@ use zeroize::Zeroizing;
 
 use crate::audit::Audit;
 use crate::body::Body;
-use crate::control::SecretPayload;
+use crate::control::{RevisionRow, SecretPayload, load_revision};
 use crate::error::ApiError;
 use crate::keys::{self, SignatureObject};
-use crate::{CollateralSource, Node, certs, rfc3339};
+use crate::{Node, certs, rfc3339};
 
 pub const NONCE_MAX_AGE: Duration = Duration::from_secs(300);
 
@@ -98,58 +98,6 @@ pub fn decode32(field: &str, text: &str) -> Result<[u8; 32], ApiError> {
         .ok()
         .and_then(|b| b.try_into().ok())
         .ok_or_else(|| ApiError::malformed(format!("{field}: expected 32 bytes base64url")))
-}
-
-pub async fn collateral(node: &Node, quote: &[u8]) -> Result<alpha_attest::Collateral, ApiError> {
-    Ok(match &node.collateral {
-        CollateralSource::Pccs(url) => alpha_attest::fetch_collateral(url, quote).await?,
-        CollateralSource::Fixed(c) => (**c).clone(),
-    })
-}
-
-/// A `revisions` row with what the checks need; exactly one of `compose` and `init_data` is set.
-pub struct RevisionRow {
-    pub app_id: Uuid,
-    pub org_id: Uuid,
-    pub compose: Option<String>,
-    pub init_data: Option<String>,
-    pub created_by_key: Uuid,
-    pub signature: Value,
-    pub created_at: DateTime<Utc>,
-    pub revoked_at: Option<DateTime<Utc>>,
-}
-
-impl RevisionRow {
-    /// The signed bytes and the document their signature covers.
-    fn signed(&self, compose_hash: ComposeHash) -> Result<(&str, Value), ApiError> {
-        match (&self.compose, &self.init_data) {
-            (Some(compose), None) => Ok((
-                compose,
-                json!({ "app_id": self.app_id, "compose": compose }),
-            )),
-            (None, Some(init_data)) => Ok((
-                init_data,
-                json!({ "app_id": self.app_id, "init_data": init_data, "digest": compose_hash }),
-            )),
-            _ => Err(ApiError::signature_invalid(
-                "revision is neither a compose nor an init-data",
-            )),
-        }
-    }
-}
-
-pub async fn load_revision(
-    exec: impl sqlx::PgExecutor<'_>,
-    compose_hash: ComposeHash,
-) -> Result<Option<RevisionRow>, ApiError> {
-    Ok(sqlx::query_as!(
-        RevisionRow,
-        "select app_id, org_id, compose, init_data, created_by_key, signature, created_at, revoked_at
-         from revisions where compose_hash = $1",
-        compose_hash.as_bytes().as_slice()
-    )
-    .fetch_optional(exec)
-    .await?)
 }
 
 /// The last appraisal step, on every attestation and every Instance call: the Revision's signature and
@@ -257,7 +205,7 @@ pub async fn attest(
         details,
         evidence_sha256: Some(evidence_sha256),
     }
-    .insert(&node.pool)
+    .insert(node.executor())
     .await?;
     let (leaf_der, result) = result?;
     Ok(Json(json!({
@@ -309,7 +257,7 @@ async fn attest_inner(
     let evidence = InstanceEvidence::deserialize(&request.evidence)
         .map_err(|e| ApiError::malformed(format!("evidence: {e}")))?;
     let kata = matches!(evidence, InstanceEvidence::Kata(_));
-    let collateral = collateral(node, evidence.quote()).await?;
+    let collateral = node.fetch_collateral(evidence.quote()).await?;
     let appraised = evidence.appraise(&nonce, spki, None, &doc, &collateral, now)?;
     if let InstanceEvidence::Kata(evidence) = &evidence {
         check_gpu_revocation(node, &evidence.gpu).await?;
@@ -317,7 +265,7 @@ async fn attest_inner(
     let keys = node.intermediates()?;
     // A Revision is measured only in the form it was registered in: a compose through the dstack
     // event log, an init-data through MRCONFIGID.
-    let revision = load_revision(&node.pool, appraised.compose_hash)
+    let revision = load_revision(node.executor(), appraised.compose_hash)
         .await?
         .filter(|r| {
             if kata {
@@ -333,7 +281,7 @@ async fn attest_inner(
             )
         })?;
     appraise_revision(
-        &node.pool,
+        node.executor(),
         &keys.tenant_kek_root,
         appraised.compose_hash,
         &revision,
@@ -416,7 +364,7 @@ pub async fn get_secret(
         details,
         evidence_sha256: None,
     }
-    .insert(&node.pool)
+    .insert(node.executor())
     .await?;
     result.map(Json)
 }
@@ -435,14 +383,14 @@ async fn get_secret_inner(
 ) -> Result<Released, ApiError> {
     let doc = node.platform_document();
     let signer = doc.as_deref().and_then(|d| d.signer.as_ref());
-    let revision = load_revision(&node.pool, identity.compose_hash)
+    let revision = load_revision(node.executor(), identity.compose_hash)
         .await?
         .filter(|r| {
             r.org_id == Uuid::from(identity.org_id) && r.app_id == Uuid::from(identity.app_id)
         })
         .ok_or_else(|| ApiError::not_found("no such revision"))?;
     verify_revision(
-        &node.pool,
+        node.executor(),
         tenant_kek_root,
         identity.compose_hash,
         &revision,
@@ -477,7 +425,7 @@ pub async fn release_secret(
         name,
         Uuid::from(app_id),
     )
-    .fetch_optional(&node.pool)
+    .fetch_optional(node.executor())
     .await?
     .ok_or_else(|| ApiError::not_found("no such secret for this app"))?;
     let signature: SignatureObject = serde_json::from_value(secret.signature)
@@ -499,7 +447,7 @@ pub async fn release_secret(
         return Err(ApiError::not_found("no such secret for this app"));
     }
     let chain = keys::verify_signed(
-        &node.pool,
+        node.executor(),
         tenant_kek_root,
         &signature,
         context::SECRET,
@@ -588,7 +536,7 @@ pub async fn derive_key(
         details,
         evidence_sha256: None,
     }
-    .insert(&node.pool)
+    .insert(node.executor())
     .await?;
     result.map(Json)
 }
@@ -605,14 +553,14 @@ async fn derive_key_inner(
         ));
     }
     let doc = node.platform_document();
-    let revision = load_revision(&node.pool, identity.compose_hash)
+    let revision = load_revision(node.executor(), identity.compose_hash)
         .await?
         .filter(|r| {
             r.org_id == Uuid::from(identity.org_id) && r.app_id == Uuid::from(identity.app_id)
         })
         .ok_or_else(|| ApiError::not_found("no such revision"))?;
     let chain = verify_revision(
-        &node.pool,
+        node.executor(),
         tenant_kek_root,
         identity.compose_hash,
         &revision,

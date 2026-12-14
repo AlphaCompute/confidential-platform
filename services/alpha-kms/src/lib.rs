@@ -188,6 +188,88 @@ impl Node {
         }))
     }
 
+    pub(crate) fn executor(&self) -> impl sqlx::PgExecutor<'_> + Copy {
+        &self.pool
+    }
+
+    pub(crate) async fn begin(&self) -> Result<sqlx::PgTransaction<'static>, sqlx::Error> {
+        self.pool.begin().await
+    }
+
+    pub(crate) fn kms_endpoints(&self) -> &[String] {
+        &self.config.kms_endpoints
+    }
+
+    pub(crate) fn platform_document_url(&self) -> &str {
+        &self.config.platform_document_url
+    }
+
+    pub(crate) fn verify_platform(
+        &self,
+        signed: &alpha_client::platform::SignedDocument,
+    ) -> Result<PlatformDocument, String> {
+        alpha_client::platform::verify(signed, &self.release_keys, self.now())
+            .map_err(|e| e.to_string())
+    }
+
+    pub(crate) fn receipt(
+        &self,
+        route: &str,
+        request: &serde_json::Value,
+        response: serde_json::Value,
+    ) -> Result<serde_json::Value, ApiError> {
+        let leaf = certs::pem(&self.server_cert.leaf_der()?);
+        // Read after the leaf, so a renewal in between cannot put issued_at before its notBefore.
+        let issued_at = self.now();
+        let receipt = alpha_channel::receipt::issue(
+            &self.runtime_key,
+            leaf,
+            route,
+            request,
+            response,
+            issued_at,
+        )
+        .map_err(|e| ApiError::internal(format!("receipt: {e}")))?;
+        serde_json::to_value(receipt).map_err(|e| ApiError::internal(format!("receipt: {e}")))
+    }
+
+    pub(crate) fn xwing_public(&self) -> alpha_crypto::PublicKey {
+        self.xwing_key.public()
+    }
+
+    pub(crate) fn runtime_pkcs8(&self) -> &[u8] {
+        &self.runtime_pkcs8
+    }
+
+    pub(crate) fn xwing_key(&self) -> &alpha_crypto::PrivateKey {
+        &self.xwing_key
+    }
+
+    pub(crate) fn root_kek(&self) -> Result<Zeroizing<[u8; 32]>, ApiError> {
+        #[cfg(feature = "dev-root")]
+        if let Some(root) = &self.config.dev_root_kek {
+            return Ok(root.clone());
+        }
+        Ok(Zeroizing::new(random()?))
+    }
+
+    pub(crate) async fn fetch_collateral(&self, quote: &[u8]) -> Result<Collateral, ApiError> {
+        Ok(match &self.collateral {
+            CollateralSource::Pccs(url) => alpha_attest::fetch_collateral(url, quote).await?,
+            CollateralSource::Fixed(c) => (**c).clone(),
+        })
+    }
+
+    pub(crate) fn remember_platform(&self, document: PlatformDocument) {
+        let mut platform = self.platform.write();
+        if platform
+            .as_ref()
+            .is_none_or(|d| d.version < document.version)
+        {
+            *platform = Some(Arc::new(document));
+        }
+    }
+
     pub fn is_kata(&self) -> bool {
         self.config.substrate == alpha_tsm::Substrate::Kata
     }

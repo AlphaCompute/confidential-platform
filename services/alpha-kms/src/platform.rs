@@ -2,10 +2,9 @@
 //! here and nowhere else, kept in `platform_document` and in memory.
 
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use alpha_attest::PlatformDocument;
-use alpha_client::platform::ReleaseKeys;
 use serde_json::json;
 
 use crate::error::ApiError;
@@ -22,12 +21,8 @@ pub struct Verified {
 }
 
 /// Signatures, `issued_at` not in the future, and a well-formed document.
-pub fn verify(
-    signed: SignedDocument,
-    keys: &ReleaseKeys,
-    now: SystemTime,
-) -> Result<Verified, String> {
-    let document = alpha_client::platform::verify(&signed, keys, now).map_err(|e| e.to_string())?;
+pub fn verify(signed: SignedDocument, node: &Node) -> Result<Verified, String> {
+    let document = node.verify_platform(&signed)?;
     Ok(Verified { document, signed })
 }
 
@@ -36,7 +31,7 @@ pub fn verify(
 /// holds it to the stored version.
 pub async fn load_stored(node: &Node) -> Result<Option<Verified>, ApiError> {
     let row = sqlx::query!("select document, signatures from platform_document")
-        .fetch_optional(&node.pool)
+        .fetch_optional(node.executor())
         .await?;
     let Some((document, Some(signatures))) = row.map(|r| (r.document, r.signatures)) else {
         return Ok(None);
@@ -46,7 +41,7 @@ pub async fn load_stored(node: &Node) -> Result<Option<Verified>, ApiError> {
         signatures: serde_json::from_value(signatures)
             .map_err(|e| ApiError::internal(format!("stored platform document: {e}")))?,
     };
-    verify(signed, &node.release_keys, node.now())
+    verify(signed, node)
         .map(Some)
         .map_err(|e| ApiError::internal(format!("stored platform document: {e}")))
 }
@@ -56,7 +51,7 @@ pub async fn load_stored(node: &Node) -> Result<Option<Verified>, ApiError> {
 pub async fn apply(node: &Node, verified: Verified) -> Result<(), ApiError> {
     let version = i32::try_from(verified.document.version)
         .map_err(|_| ApiError::internal("platform document version overflows"))?;
-    let mut tx = node.pool.begin().await?;
+    let mut tx = node.begin().await?;
     let stored = sqlx::query_scalar!("select version from platform_document for update")
         .fetch_optional(&mut *tx)
         .await?;
@@ -98,28 +93,18 @@ pub async fn apply(node: &Node, verified: Verified) -> Result<(), ApiError> {
         }
     }
     tx.commit().await?;
-    remember(node, verified.document);
+    node.remember_platform(verified.document);
     Ok(())
 }
 
-fn remember(node: &Node, document: PlatformDocument) {
-    let mut platform = node.platform.write();
-    if platform
-        .as_ref()
-        .is_none_or(|d| d.version < document.version)
-    {
-        *platform = Some(Arc::new(document));
-    }
-}
-
 pub async fn reload(node: &Node) -> Result<(), ApiError> {
-    let signed = alpha_client::platform::fetch_signed(&node.config.platform_document_url)
+    let signed = alpha_client::platform::fetch_signed(node.platform_document_url())
         .await
         .map_err(|e| ApiError::internal(e.to_string()))?;
-    let verified = verify(signed, &node.release_keys, node.now())
-        .map_err(|e| ApiError::internal(format!("platform document: {e}")))?;
+    let verified =
+        verify(signed, node).map_err(|e| ApiError::internal(format!("platform document: {e}")))?;
     if !node.has_database() {
-        remember(node, verified.document);
+        node.remember_platform(verified.document);
         return Ok(());
     }
     apply(node, verified).await
@@ -130,7 +115,7 @@ pub async fn reload(node: &Node) -> Result<(), ApiError> {
 pub async fn start(node: &Node) {
     if node.has_database() {
         match load_stored(node).await {
-            Ok(Some(stored)) => remember(node, stored.document),
+            Ok(Some(stored)) => node.remember_platform(stored.document),
             Ok(None) => {}
             Err(e) => alpha_client::error!("platform_document_load_failed", error = e.code),
         }
@@ -171,6 +156,8 @@ fn renew_leaf(node: &Node) {
 
 #[cfg(test)]
 mod tests {
+    use std::time::SystemTime;
+
     use ed25519_dalek::SigningKey;
     use sqlx::postgres::PgPoolOptions;
     use zeroize::Zeroizing;
