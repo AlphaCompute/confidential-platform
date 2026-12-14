@@ -32,7 +32,7 @@ use tokio::time::timeout;
 use tokio_rustls::LazyConfigAcceptor;
 use zeroize::Zeroizing;
 
-use crate::{Attested, Error, Exit, Runtime};
+use crate::{Attested, Config, Error, Exit, Runtime};
 use alpha_client::acme::{self, Edge, Route};
 
 const HANDSHAKE: Duration = Duration::from_secs(10);
@@ -109,14 +109,12 @@ impl rustls::client::ResolvesClientCert for CurrentLeaf {
     }
 }
 
-fn server_config(runtime: Arc<Runtime>) -> Result<Arc<ServerConfig>, Error> {
+fn server_config(runtime: Arc<Runtime>, caller_auth: bool) -> Result<Arc<ServerConfig>, Error> {
     let tls_error = |e: &dyn std::fmt::Display| Error::Socket(format!("tls: {e}"));
     let builder = ServerConfig::builder_with_details(tls::provider(), runtime.time.clone())
         .with_protocol_versions(&[&rustls::version::TLS13])
         .map_err(|e| tls_error(&e))?;
-    let builder = if runtime.config().tls_callers.is_empty() {
-        builder.with_no_client_auth()
-    } else {
+    let builder = if caller_auth {
         // The CA of the first attestation, whose SPKI the runtime checked against the measured
         // hash; a CA under another key fails the runtime's next renewal anyway.
         let ca = runtime
@@ -130,6 +128,8 @@ fn server_config(runtime: Arc<Runtime>) -> Result<Arc<ServerConfig>, Error> {
                 .build()
                 .map_err(|e| tls_error(&e))?,
         )
+    } else {
+        builder.with_no_client_auth()
     };
     let mut config = builder
         // ponytail: no ALPN, so a browser speaks HTTP/1.1 and HTTP/2 by prior knowledge still
@@ -221,15 +221,8 @@ pub(crate) async fn bind_tcp(addr: SocketAddr) -> Result<TcpListener, Error> {
 }
 
 /// Serves the plain-HTTP probe listener for a compose that names an upstream, from before the
-/// first attestation, so the host can read why it fails; its address, or `None` without an
-/// upstream.
-pub async fn serve_probe(
-    runtime: Arc<Runtime>,
-    addr: SocketAddr,
-) -> Result<Option<SocketAddr>, Error> {
-    if runtime.config().tls_upstream.is_none() {
-        return Ok(None);
-    }
+/// first attestation, so the host can read why it fails; its address.
+pub async fn serve_probe(runtime: Arc<Runtime>, addr: SocketAddr) -> Result<SocketAddr, Error> {
     let listener = bind_tcp(addr).await?;
     let local = listener
         .local_addr()
@@ -243,20 +236,24 @@ pub async fn serve_probe(
             alpha_client::error!("probe_listener_failed", error = e.kind());
         }
     });
-    Ok(Some(local))
+    Ok(local)
 }
 
 impl Endpoint {
     /// `None` when the configuration names no upstream. With caller Apps, call it after the
     /// first attestation: the KMS CA comes from its chain.
-    pub async fn bind(runtime: Arc<Runtime>, addr: SocketAddr) -> Result<Option<Self>, Error> {
-        let config = runtime.config();
+    pub async fn bind(
+        runtime: Arc<Runtime>,
+        config: &Config,
+        addr: SocketAddr,
+    ) -> Result<Option<Self>, Error> {
         let Some(upstream) = config.tls_upstream.clone() else {
             return Ok(None);
         };
+        let callers_empty = config.tls_callers.is_empty();
         let callers = config.tls_callers.clone().into();
         let configs = Arc::new(Configs {
-            instance: server_config(runtime.clone())?,
+            instance: server_config(runtime.clone(), !callers_empty)?,
             public: config.public.clone().map(|name| (name, Arc::default())),
         });
         Ok(Some(Self {

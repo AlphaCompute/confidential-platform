@@ -175,7 +175,7 @@ impl Socket {
     /// As [`Socket::start`], with the Endpoint listening on a free local port.
     async fn with_endpoint(runtime: Arc<Runtime>) -> (Self, SocketAddr) {
         let local = "127.0.0.1:0".parse().unwrap();
-        let endpoint = proxy::Endpoint::bind(runtime.clone(), local)
+        let endpoint = proxy::Endpoint::bind(runtime.clone(), runtime.config(), local)
             .await
             .unwrap()
             .expect("the config names an upstream");
@@ -193,11 +193,16 @@ impl Socket {
         let secrets = secrets_root(&["web"]);
         let listener = UnixListener::bind(&path).unwrap();
         let (tx, rx) = tokio::sync::oneshot::channel::<()>();
-        let task = tokio::spawn(
-            runtime.run(listener, secrets.clone(), tls, None, async move {
+        let task = tokio::spawn(alpha_runtime::run::run(
+            runtime,
+            listener,
+            secrets.clone(),
+            tls,
+            None,
+            async move {
                 let _ = rx.await;
-            }),
-        );
+            },
+        ));
         Self {
             path,
             secrets,
@@ -924,12 +929,9 @@ async fn a_caller_pinned_endpoint_serves_only_listed_apps_and_answers_ready_in_p
                 ..config_with_upstream(h, port)
             };
             let (runtime, _) = start_runtime(h, config);
-            let probe = proxy::serve_probe(runtime.clone(), local)
-                .await
-                .unwrap()
-                .unwrap();
+            let probe = proxy::serve_probe(runtime.clone(), local).await.unwrap();
             runtime.attest().await.unwrap();
-            let endpoint = proxy::Endpoint::bind(runtime.clone(), local)
+            let endpoint = proxy::Endpoint::bind(runtime.clone(), runtime.config(), local)
                 .await
                 .unwrap()
                 .unwrap();
@@ -996,7 +998,6 @@ async fn a_refused_first_attestation_is_retried_and_named_by_ready() {
     let (runtime, _) = start_runtime(&h, config_with_upstream(&h, 1));
     let probe = proxy::serve_probe(runtime.clone(), "127.0.0.1:0".parse().unwrap())
         .await
-        .unwrap()
         .unwrap();
     let first = tokio::spawn({
         let runtime = runtime.clone();

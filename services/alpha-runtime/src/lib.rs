@@ -20,6 +20,7 @@
 pub mod gpu;
 pub mod inference;
 pub mod proxy;
+pub mod run;
 pub mod socket;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -43,7 +44,6 @@ use p256::ecdsa::SigningKey;
 use p256::pkcs8::{EncodePrivateKey, EncodePublicKey};
 use parking_lot::{Mutex, RwLock};
 use rustls::sign::CertifiedKey;
-use tokio::net::UnixListener;
 use tokio::sync::watch;
 use zeroize::Zeroizing;
 
@@ -638,6 +638,18 @@ impl Runtime {
         &self.pkcs8
     }
 
+    pub(crate) async fn wait_revoked(&self) {
+        self.revoked.subscribe().wait_for(|r| *r).await.ok();
+    }
+
+    pub(crate) fn revision_text(&self) -> (Option<&String>, Option<&String>) {
+        match &self.revision {
+            Some(RevisionText::Compose(compose)) => (Some(compose), None),
+            Some(RevisionText::InitData(init_data)) => (None, Some(init_data)),
+            None => (None, None),
+        }
+    }
+
     pub fn is_revoked(&self) -> bool {
         *self.revoked.borrow()
     }
@@ -954,7 +966,7 @@ impl Runtime {
         }
     }
 
-    async fn deliver_forever(&self, root: PathBuf) {
+    pub(crate) async fn deliver_forever(&self, root: PathBuf) {
         if self.config.secrets.is_empty() {
             return;
         }
@@ -983,7 +995,7 @@ impl Runtime {
         }
     }
 
-    async fn renew_forever(&self) -> Exit {
+    pub(crate) async fn renew_forever(&self) -> Exit {
         loop {
             let delay = match self.last() {
                 Some(a) => renewal_delay(a.not_after, self.now()),
@@ -1003,67 +1015,6 @@ impl Runtime {
                 }
             }
         }
-    }
-
-    /// Serves the socket, renews the leaf, keeps the declared Secret files under
-    /// `secrets_root` current, given `tls` and an upstream, proxies the Endpoint and, given
-    /// `inference`, forwards to the inference front until `shutdown` resolves, the Revision is
-    /// revoked or the leaf expires behind a stuck quote. Socket connections drain, except after
-    /// a stuck quote; proxied and forwarded ones drain on shutdown and are cut otherwise.
-    pub async fn run(
-        self: Arc<Self>,
-        listener: UnixListener,
-        secrets_root: PathBuf,
-        tls: Option<proxy::Endpoint>,
-        inference: Option<inference::Forwarder>,
-        shutdown: impl Future<Output = ()>,
-    ) -> Exit {
-        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
-        let server = tokio::spawn(
-            axum::serve(listener, socket::router(self.clone()))
-                .with_graceful_shutdown(async move {
-                    let _ = stopped.await;
-                })
-                .into_future(),
-        );
-        let delivery = tokio::spawn({
-            let runtime = self.clone();
-            async move { runtime.deliver_forever(secrets_root).await }
-        });
-        let (stop_proxy, proxy_stopped) = tokio::sync::oneshot::channel::<Exit>();
-        let proxy = tls.map(|endpoint| {
-            tokio::spawn(
-                endpoint.serve(async move { proxy_stopped.await.unwrap_or(Exit::Revoked) }),
-            )
-        });
-        let (stop_inference, inference_stopped) = tokio::sync::oneshot::channel::<Exit>();
-        let inference = inference.map(|forwarder| {
-            tokio::spawn(
-                forwarder.serve(async move { inference_stopped.await.unwrap_or(Exit::Revoked) }),
-            )
-        });
-        let mut revoked = self.revoked.subscribe();
-        let exit = tokio::select! {
-            () = shutdown => Exit::Drained,
-            _ = revoked.wait_for(|r| *r) => Exit::Revoked,
-            exit = self.renew_forever() => exit,
-        };
-        delivery.abort();
-        let _ = stop.send(());
-        let _ = stop_proxy.send(exit);
-        let _ = stop_inference.send(exit);
-        if exit == Exit::QuoteStuck {
-            server.abort();
-        } else {
-            let _ = server.await;
-        }
-        if let Some(proxy) = proxy {
-            let _ = proxy.await;
-        }
-        if let Some(inference) = inference {
-            let _ = inference.await;
-        }
-        exit
     }
 }
 
