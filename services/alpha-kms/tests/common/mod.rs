@@ -12,9 +12,9 @@ use alpha_attest::{EVIDENCE_FORMAT, EventLogEntry, Evidence};
 use alpha_channel::receipt::{self, Expected};
 use alpha_cli::node::{NodeIdentity, ShareFile};
 use alpha_client::{Client, Pin};
-use alpha_core::{AppId, KeyId, OrgId, PrincipalId, context};
+use alpha_core::{AppId, ComposeHash, KeyId, OrgId, PrincipalId, context};
 use alpha_crypto::{INFO_UNSEAL_SHARE, PrivateKey, PublicKey};
-use alpha_kms::{Clock, CollateralSource, Config, Node, platform, rfc3339, tls};
+use alpha_kms::{Clock, CollateralSource, Config, Node, certs, platform, rfc3339, tls};
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use ed25519_dalek::SigningKey;
@@ -434,7 +434,7 @@ impl Harness {
         &self,
         app_id: AppId,
         signer: &(KeyId, SigningKey),
-    ) -> alpha_core::ComposeHash {
+    ) -> ComposeHash {
         self.insert_revision(app_id, text(KEYED, "app-compose.json"), signer)
             .await
     }
@@ -445,7 +445,7 @@ impl Harness {
         app_id: AppId,
         compose: String,
         signer: &(KeyId, SigningKey),
-    ) -> alpha_core::ComposeHash {
+    ) -> ComposeHash {
         let document = json!({ "app_id": app_id, "compose": compose });
         let sig = self.signed(context::REVISION, document, signer)["signature"].clone();
         self.insert_signed_revision(self.org, app_id, compose, signer.0, sig)
@@ -460,7 +460,7 @@ impl Harness {
         compose: String,
         key: KeyId,
         signature: Value,
-    ) -> alpha_core::ComposeHash {
+    ) -> ComposeHash {
         let hash = alpha_core::compose_hash(&compose);
         sqlx::query!("insert into revisions (compose_hash, app_id, org_id, compose, created_by_key, signature, created_at) values ($1, $2, $3, $4, $5, $6, $7)",
             hash.as_bytes().as_slice(), Uuid::from(app_id), Uuid::from(org), compose, Uuid::from(key), signature,
@@ -707,7 +707,7 @@ pub struct Ca {
 
 impl Ca {
     pub fn new() -> Self {
-        let (key_der, cert) = alpha_kms::certs::new_ca(SystemTime::now()).unwrap();
+        let (key_der, cert) = certs::new_ca(SystemTime::now()).unwrap();
         Self { key_der, cert }
     }
 
@@ -719,16 +719,16 @@ impl Ca {
     pub async fn instance_serving(
         &self,
         app: AppId,
-        hash: alpha_core::ComposeHash,
+        hash: ComposeHash,
         router: axum::Router,
     ) -> String {
         use rcgen::{KeyPair, PKCS_ECDSA_P256_SHA256, PublicKeyData};
         let now = SystemTime::now();
-        let ca_key = alpha_kms::certs::key_pair(&self.key_der).unwrap();
+        let ca_key = certs::key_pair(&self.key_der).unwrap();
         let runtime = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256).unwrap();
         let pkcs8 = runtime.serialize_der();
-        let sans = alpha_kms::certs::instance_sans(OrgId::mint(), app, &"ab".repeat(32), hash);
-        let leaf = alpha_kms::certs::issue_leaf(
+        let sans = certs::instance_sans(OrgId::mint(), app, &"ab".repeat(32), hash);
+        let leaf = certs::issue_leaf(
             &ca_key,
             &self.cert,
             &runtime.subject_public_key_info(),
@@ -752,4 +752,105 @@ impl Ca {
         });
         url
     }
+}
+
+pub(crate) fn canonical_revision(h: &Harness, signer: &(KeyId, SigningKey)) -> (Value, Value) {
+    let (payload, expected) = canonical_compose();
+    (h.signed(context::REVISION, payload, signer), expected)
+}
+
+/// A self-signed certificate carrying an Instance's SANs on a key we hold.
+pub(crate) fn forged_client(h: &Harness, sans: &[String]) -> reqwest::Client {
+    let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
+    let mut params = rcgen::CertificateParams::default();
+    params.subject_alt_names = sans
+        .iter()
+        .map(|s| rcgen::SanType::URI(rcgen::string::Ia5String::try_from(s.as_str()).unwrap()))
+        .collect();
+    params.not_before = h.now().into();
+    params.not_after = (h.now() + Duration::from_hours(1)).into();
+    let cert = params.self_signed(&key).unwrap();
+    client_with(&format!("{}{}", key.serialize_pem(), cert.pem()))
+}
+
+/// An mTLS client holding a leaf the node's CA issues over the capture's key for `app` at
+/// `hash`, as attestation would for an Instance of that Revision.
+pub(crate) fn leaf_client(h: &Harness, app: AppId, hash: ComposeHash) -> reqwest::Client {
+    let keys = h.node.intermediates().unwrap();
+    let spki = read(KEYED, "runtime_spki.der");
+    let sans = certs::instance_sans(h.org, app, &hex::encode(Sha256::digest(&spki)), hash);
+    let leaf = certs::issue_leaf(
+        &keys.ca_key().unwrap(),
+        &keys.ca_cert_der,
+        &spki,
+        sans,
+        None,
+        h.now(),
+    )
+    .unwrap();
+    client_with(&format!(
+        "{}{}",
+        text(KEYED, "runtime.key.pem"),
+        certs::pem(&leaf)
+    ))
+}
+
+pub(crate) fn derived(reply: &Value) -> Vec<u8> {
+    BASE64_URL_SAFE_NO_PAD
+        .decode(reply["key"].as_str().unwrap())
+        .unwrap()
+}
+
+/// Puts `body` under `name` and checks it is refused with `status` and `code`, without a receipt
+/// and without a stored row; returns the error message.
+pub(crate) async fn refused_put(
+    h: &Harness,
+    name: &str,
+    body: Value,
+    status: StatusCode,
+    expected: &str,
+) -> String {
+    let rows = h.secrets_named(name).await;
+    let (actual, reply) = h
+        .call(reqwest::Method::PUT, &format!("/v1/secrets/{name}"), body)
+        .await;
+    assert_eq!((actual, code(&reply)), (status, expected), "{reply}");
+    assert!(reply.get("receipt").is_none(), "{reply}");
+    assert_eq!(h.secrets_named(name).await, rows, "{name}");
+    reply["error"]["message"].as_str().unwrap().to_owned()
+}
+
+pub(crate) fn flipped(text: &Value, at: usize) -> Value {
+    let mut bytes = BASE64_URL_SAFE_NO_PAD
+        .decode(text.as_str().unwrap())
+        .unwrap();
+    bytes[at] ^= 1;
+    json!(BASE64_URL_SAFE_NO_PAD.encode(bytes))
+}
+
+/// An admin key of a second organization, registered beside the harness's.
+pub(crate) async fn second_organization(h: &Harness) -> (KeyId, SigningKey) {
+    let org_b = OrgId::mint();
+    let root_b_key = SigningKey::from_bytes(&[52u8; 32]);
+    let (status, reply) = h
+        .post(
+            "/v1/keys",
+            root_key_registration(org_b, &root_b_key, h.now()),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    let root_b = (reply["id"].as_str().unwrap().parse().unwrap(), root_b_key);
+    h.register_key(&root_b, 53).await
+}
+
+/// The salt of the role's stored SCRAM secret, and whether `password` reproduces that secret.
+pub(crate) async fn role_password_is(admin: &PgPool, role: &str, password: &str) -> bool {
+    let stored: String = sqlx::query_scalar("select rolpassword from pg_authid where rolname = $1")
+        .bind(role)
+        .fetch_one(admin)
+        .await
+        .unwrap();
+    let salt = stored.split(['$', ':']).nth(2).unwrap();
+    let salt = base64::prelude::BASE64_STANDARD.decode(salt).unwrap();
+    alpha_kms::keys::scram_verifier(password, &salt).unwrap() == stored
 }

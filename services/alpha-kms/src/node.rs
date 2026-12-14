@@ -77,7 +77,7 @@ pub async fn bootstrap(
         node.use_database_password(Zeroizing::new(password));
     }
 
-    let root = node.root_kek()?;
+    let root = root_kek(&node)?;
     let tenant_kek_root = Zeroizing::new(random()?);
     let (ca_key_der, ca_cert_der) = certs::new_ca(now)?;
     let ca_key_der = Zeroizing::new(ca_key_der);
@@ -143,6 +143,14 @@ pub async fn bootstrap(
             "signature": BASE64_URL_SAFE_NO_PAD.encode(signature.to_bytes()),
         },
     })))
+}
+
+fn root_kek(_node: &Node) -> Result<Zeroizing<[u8; 32]>, ApiError> {
+    #[cfg(feature = "dev-root")]
+    if let Some(root) = _node.dev_root_kek() {
+        return Ok(root.clone());
+    }
+    Ok(Zeroizing::new(random()?))
 }
 
 /// The login role's password becomes the one derived from `root`, sent as a SCRAM verifier.

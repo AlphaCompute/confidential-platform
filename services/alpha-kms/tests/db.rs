@@ -14,7 +14,7 @@ use std::fs;
 use std::time::Duration;
 
 use alpha_channel::receipt;
-use alpha_core::{AppId, ComposeHash, KeyId, OrgId, PrincipalId, context};
+use alpha_core::{AppId, KeyId, OrgId, PrincipalId, context};
 use alpha_crypto::{INFO_NODE_BOOTSTRAP, INFO_UNSEAL_SHARE};
 use alpha_kms::{certs, instance, platform, rfc3339};
 use base64::Engine;
@@ -688,11 +688,6 @@ async fn control_routes_register_revoke_and_put() {
     }
 }
 
-fn canonical_revision(h: &Harness, signer: &(KeyId, SigningKey)) -> (Value, Value) {
-    let (payload, expected) = canonical_compose();
-    (h.signed(context::REVISION, payload, signer), expected)
-}
-
 #[tokio::test]
 async fn a_registered_revision_carries_a_receipt_that_verifies() {
     let Some(h) = harness().await else {
@@ -1232,48 +1227,6 @@ async fn attest_release_revoke_and_tamper() {
     sqlx::query("insert into audit_log (actor_kind, actor, action, outcome) values ('node', 'node', 'test', 'ok')").execute(&mut *conn).await.unwrap();
 }
 
-/// A self-signed certificate carrying an Instance's SANs on a key we hold.
-fn forged_client(h: &Harness, sans: &[String]) -> reqwest::Client {
-    let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
-    let mut params = rcgen::CertificateParams::default();
-    params.subject_alt_names = sans
-        .iter()
-        .map(|s| rcgen::SanType::URI(rcgen::string::Ia5String::try_from(s.as_str()).unwrap()))
-        .collect();
-    params.not_before = h.now().into();
-    params.not_after = (h.now() + Duration::from_secs(3600)).into();
-    let cert = params.self_signed(&key).unwrap();
-    client_with(&format!("{}{}", key.serialize_pem(), cert.pem()))
-}
-
-/// An mTLS client holding a leaf the node's CA issues over the capture's key for `app` at
-/// `hash`, as attestation would for an Instance of that Revision.
-fn leaf_client(h: &Harness, app: AppId, hash: ComposeHash) -> reqwest::Client {
-    let keys = h.node.intermediates().unwrap();
-    let spki = read(KEYED, "runtime_spki.der");
-    let sans = certs::instance_sans(h.org, app, &hex::encode(Sha256::digest(&spki)), hash);
-    let leaf = certs::issue_leaf(
-        &keys.ca_key().unwrap(),
-        &keys.ca_cert_der,
-        &spki,
-        sans,
-        None,
-        h.now(),
-    )
-    .unwrap();
-    client_with(&format!(
-        "{}{}",
-        text(KEYED, "runtime.key.pem"),
-        certs::pem(&leaf)
-    ))
-}
-
-fn derived(reply: &Value) -> Vec<u8> {
-    BASE64_URL_SAFE_NO_PAD
-        .decode(reply["key"].as_str().unwrap())
-        .unwrap()
-}
-
 #[tokio::test]
 async fn derive_gives_every_revision_of_an_app_the_same_key() {
     let Some(h) = harness().await else {
@@ -1631,33 +1584,6 @@ async fn a_sealed_put_through_the_channel_is_stored_and_read_by_a_granted_instan
     assert_eq!(secret["value"], json!(b64(b"sealed value")));
 }
 
-/// Puts `body` under `name` and checks it is refused with `status` and `code`, without a receipt
-/// and without a stored row; returns the error message.
-async fn refused_put(
-    h: &Harness,
-    name: &str,
-    body: Value,
-    status: StatusCode,
-    expected: &str,
-) -> String {
-    let rows = h.secrets_named(name).await;
-    let (actual, reply) = h
-        .call(reqwest::Method::PUT, &format!("/v1/secrets/{name}"), body)
-        .await;
-    assert_eq!((actual, code(&reply)), (status, expected), "{reply}");
-    assert!(reply.get("receipt").is_none(), "{reply}");
-    assert_eq!(h.secrets_named(name).await, rows);
-    reply["error"]["message"].as_str().unwrap().to_owned()
-}
-
-fn flipped(text: &Value, at: usize) -> Value {
-    let mut bytes = BASE64_URL_SAFE_NO_PAD
-        .decode(text.as_str().unwrap())
-        .unwrap();
-    bytes[at] ^= 1;
-    json!(BASE64_URL_SAFE_NO_PAD.encode(bytes))
-}
-
 #[tokio::test]
 async fn a_sealed_put_with_a_tampered_frame_or_ticket_is_malformed_and_stores_nothing() {
     let Some(h) = harness().await else {
@@ -1844,21 +1770,6 @@ async fn a_deleted_secret_is_withheld_until_a_later_put() {
     assert_eq!(secret["value"], json!(b64(b"new")));
 }
 
-/// An admin key of a second organization, registered beside the harness's.
-async fn second_organization(h: &Harness) -> (KeyId, SigningKey) {
-    let org_b = OrgId::mint();
-    let root_b_key = SigningKey::from_bytes(&[52u8; 32]);
-    let (status, reply) = h
-        .post(
-            "/v1/keys",
-            root_key_registration(org_b, &root_b_key, h.now()),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK, "{reply}");
-    let root_b = (reply["id"].as_str().unwrap().parse().unwrap(), root_b_key);
-    h.register_key(&root_b, 53).await
-}
-
 /// A second organization's verbatim copy is refused by the organization sealed beside the value,
 /// and its put naming an App of its own by the payload digest sealed at its head.
 #[tokio::test]
@@ -1957,18 +1868,6 @@ async fn a_put_carries_exactly_one_of_value_and_sealed() {
         let message = refused_put(&h, "shape", variant, StatusCode::BAD_REQUEST, "malformed").await;
         assert_eq!(message, "exactly one of value and sealed");
     }
-}
-
-/// The salt of the role's stored SCRAM secret, and whether `password` reproduces that secret.
-async fn role_password_is(admin: &sqlx::PgPool, role: &str, password: &str) -> bool {
-    let stored: String = sqlx::query_scalar("select rolpassword from pg_authid where rolname = $1")
-        .bind(role)
-        .fetch_one(admin)
-        .await
-        .unwrap();
-    let salt = stored.split(['$', ':']).nth(2).unwrap();
-    let salt = base64::prelude::BASE64_STANDARD.decode(salt).unwrap();
-    alpha_kms::keys::scram_verifier(password, &salt).unwrap() == stored
 }
 
 #[tokio::test]

@@ -245,12 +245,9 @@ impl Node {
         &self.xwing_key
     }
 
-    pub(crate) fn root_kek(&self) -> Result<Zeroizing<[u8; 32]>, ApiError> {
-        #[cfg(feature = "dev-root")]
-        if let Some(root) = &self.config.dev_root_kek {
-            return Ok(root.clone());
-        }
-        Ok(Zeroizing::new(random()?))
+    #[cfg(feature = "dev-root")]
+    pub(crate) fn dev_root_kek(&self) -> Option<&Zeroizing<[u8; 32]>> {
+        self.config.dev_root_kek.as_ref()
     }
 
     pub(crate) async fn fetch_collateral(&self, quote: &[u8]) -> Result<Collateral, ApiError> {
