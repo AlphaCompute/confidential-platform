@@ -21,9 +21,7 @@ pub mod runtime;
 pub mod tls;
 
 use alpha_attest::{AttestationResult, InstanceEvidence};
-use alpha_core::{
-    AppId, ComposeHash, KeyId, OrgId, PrincipalId, SecretId, context, signing_digest,
-};
+use alpha_core::{AppId, ComposeHash, KeyId, OrgId, context, signing_digest};
 use alpha_crypto::{PublicKey, Sealed};
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
@@ -240,56 +238,6 @@ pub struct RevisionRegistered {
     pub app_id: AppId,
     pub org_id: OrgId,
     pub created_at: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub receipt: Option<Value>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct RevisionRevoked {
-    pub compose_hash: ComposeHash,
-    pub revoked_at: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub receipt: Option<Value>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct SecretPut {
-    pub id: SecretId,
-    pub name: String,
-    pub app_ids: Vec<AppId>,
-    pub content_sha256: String,
-    pub issued_at: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub receipt: Option<Value>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct SecretDeleted {
-    pub name: String,
-    pub deleted_at: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub receipt: Option<Value>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct KeyRegistered {
-    pub id: KeyId,
-    pub principal_id: PrincipalId,
-    pub org_id: OrgId,
-    /// Only a root key registration answers with the stored key: it is how the organization
-    /// learns whose root key holds its identifier.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub public_key: Option<String>,
-    pub created_at: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub receipt: Option<Value>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct KeyRevoked {
-    pub key_id: KeyId,
-    pub revoked_at: String,
-    pub reason: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub receipt: Option<Value>,
 }
@@ -639,40 +587,8 @@ impl Client {
             .await
     }
 
-    // Control API
-
     pub async fn register_revision(&self, body: &Signed) -> Result<RevisionRegistered, Error> {
         self.post("/v1/revisions", body).await
-    }
-
-    pub async fn revoke_revision(
-        &self,
-        compose_hash: ComposeHash,
-        body: &Signed,
-    ) -> Result<RevisionRevoked, Error> {
-        self.post(&format!("/v1/revisions/{compose_hash}/revoke"), body)
-            .await
-    }
-
-    pub async fn put_secret(&self, name: &str, body: &PutSecretBody) -> Result<SecretPut, Error> {
-        self.request(
-            Method::PUT,
-            &format!("/v1/secrets/{name}"),
-            Some(&json!(body)),
-        )
-        .await
-    }
-
-    pub async fn delete_secret(&self, name: &str, body: &Signed) -> Result<SecretDeleted, Error> {
-        self.post(&format!("/v1/secrets/{name}/delete"), body).await
-    }
-
-    pub async fn register_key(&self, body: &Signed) -> Result<KeyRegistered, Error> {
-        self.post("/v1/keys", body).await
-    }
-
-    pub async fn revoke_key(&self, key_id: KeyId, body: &Signed) -> Result<KeyRevoked, Error> {
-        self.post(&format!("/v1/keys/{key_id}/revoke"), body).await
     }
 
     // Node API; the evidence route is [`fetch_node_evidence`], the pin comes from its reply.
@@ -813,18 +729,6 @@ mod tests {
         let text = r#"{"key_id":"01920000-0000-7000-8000-000000000001","algorithm":"ed25519","signature":"AAAA","authenticator_data":"AAAA","client_data_json":"e30"}"#;
         assert_eq!(round_trip(text).unwrap(), text);
         assert!(round_trip(r#"{"algorithm":"ed25519","signature":"AAAA","extra":1}"#).is_err());
-    }
-
-    #[test]
-    fn a_control_reply_keeps_a_receipt_whose_shape_grew() {
-        let receipt = json!({"document": {}, "signature": {}, "certificate_chain": [], "new": 1});
-        let reply: RevisionRevoked = serde_json::from_value(json!({
-            "compose_hash": format!("sha256:{}", "0".repeat(64)),
-            "revoked_at": "2026-06-01T00:00:00Z",
-            "receipt": receipt,
-        }))
-        .unwrap();
-        assert_eq!(reply.receipt, Some(receipt));
     }
 
     #[test]
