@@ -2,7 +2,8 @@ use std::str::FromStr;
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use alpha_kms::{CollateralSource, Config, Node, node, platform, tls};
+use alpha_kms::tls::server_config;
+use alpha_kms::{CollateralSource, Config, Node, node, platform};
 use alpha_tsm::Substrate;
 use sqlx::ConnectOptions;
 use sqlx::postgres::{PgAuthMethod, PgChannelBinding, PgConnectOptions, PgPoolOptions};
@@ -82,7 +83,7 @@ async fn run() -> Result<(), &'static str> {
             _ = tokio::signal::ctrl_c() => {}
         }
     };
-    let config = tls::server_config(node.server_cert.clone()).map_err(|_| "tls")?;
+    let config = server_config(node.server_cert.clone()).map_err(|_| "tls")?;
     alpha_client::tls::serve(listener, config, app, shutdown).await;
     Ok(())
 }
