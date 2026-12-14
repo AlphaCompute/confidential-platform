@@ -232,7 +232,7 @@ impl InitData {
 fn openings(data: &toml::Table) -> Result<Openings, InitDataError> {
     match data.get("network.toml") {
         None => Ok(Openings::default()),
-        Some(toml::Value::String(toml)) => Openings::parse(toml),
+        Some(toml::Value::String(toml)) => Openings::parse(toml).map_err(InitDataError::Network),
         Some(_) => Err(InitDataError::Network(
             "network.toml is not a string".into(),
         )),
