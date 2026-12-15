@@ -879,7 +879,21 @@ const NOT_CONFIRMED = "Not confirmed by the KMS.";
 const plain = (value) => JSON.parse(JSON.stringify(value));
 const ids = (list) => plain(list.map((c) => b64u(Buffer.from(c.id))));
 
+// An organization with two passkeys on one laptop; the second answers.
+function organization() {
+  const laptop = new SoftwareAuthenticator();
+  const a = laptop.enroll();
+  const b = laptop.enroll();
+  laptop.prefer = b.id;
+  const credentials = [
+    { credential_id: a.id, key_id: "01920000-0000-7000-8000-00000000000a" },
+    { credential_id: b.id, key_id: "01920000-0000-7000-8000-00000000000b" },
+  ];
+  return { laptop, credentials };
+}
+
 module.exports = {
+  organization,
   NOT_CONFIRMED,
   plain,
   ids,

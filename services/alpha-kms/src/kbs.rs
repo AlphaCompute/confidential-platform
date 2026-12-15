@@ -27,10 +27,9 @@ use zeroize::Zeroizing;
 
 use crate::audit::Audit;
 use crate::body::Body;
+use crate::control::load_revision;
 use crate::error::ApiError;
-use crate::instance::{
-    appraise_revision, check_nonce, collateral, decode32, load_revision, mint_nonce, unix,
-};
+use crate::instance::{appraise_revision, check_nonce, decode32, mint_nonce, unix};
 use crate::keys::{Key32, hkdf, sha256_hex};
 use crate::{Node, later};
 
@@ -229,10 +228,10 @@ async fn registry_credential(
     revision: ComposeHash,
 ) -> Result<(OrgId, AppId, String), ApiError> {
     let unknown = || ApiError::new("attestation_unknown", format!("no revision {revision}"));
-    let row = load_revision(&node.pool, revision)
+    let row = load_revision(node.executor(), revision)
         .await?
         .ok_or_else(unknown)?;
-    let init_data = appraise_revision(&node.pool, tenant_kek_root, revision, &row, doc)
+    let init_data = appraise_revision(node.executor(), tenant_kek_root, revision, &row, doc)
         .await?
         .ok_or_else(unknown)?;
     let name = init_data.registry_credential().ok_or_else(|| {
@@ -268,7 +267,7 @@ pub async fn attest(
         details,
         evidence_sha256,
     }
-    .insert(&node.pool)
+    .insert(node.executor())
     .await
     .map_err(ApiError::from)?;
     let (_, token) = result?;
@@ -297,7 +296,7 @@ async fn attest_inner(
     let doc = node
         .platform_document()
         .ok_or_else(|| ApiError::new("attestation_unknown", "no platform document"))?;
-    let collateral = collateral(node, &quote).await?;
+    let collateral = node.fetch_collateral(&quote).await?;
     let appraised = alpha_attest::appraise_kata(&quote, &expected, &doc, &collateral, now)?;
     let (org_id, _, _) =
         registry_credential(node, &keys.tenant_kek_root, &doc, appraised.init_data).await?;
@@ -347,7 +346,7 @@ pub async fn resource(
         details,
         evidence_sha256: None,
     }
-    .insert(&node.pool)
+    .insert(node.executor())
     .await
     .map_err(ApiError::from)?;
     Ok(Json(result?))

@@ -226,19 +226,24 @@ fn appraise_gpu(
                 opaque.feature_flag
             ))
         })?;
-    for (index, value) in (1..=BLOCKS).zip(&spdm.blocks) {
-        let allowed = reference.measurements.get(&index);
-        let ok = match allowed {
-            Some(values) => values.contains(value),
-            None => value.0 == [0; 48],
-        };
-        if !ok {
-            return Err(AppraisalError::Unknown(format!(
-                "gpu measurement block {index} is {value}"
-            )));
-        }
+    if let Some((index, value)) = first_unlisted_block(&spdm.blocks, &reference.measurements) {
+        return Err(AppraisalError::Unknown(format!(
+            "gpu measurement block {index} is {value}"
+        )));
     }
     Ok(leaf.serial)
+}
+
+fn first_unlisted_block<'a>(
+    blocks: &'a [Measurement],
+    allowed: &BTreeMap<u8, Vec<Measurement>>,
+) -> Option<(u8, &'a Measurement)> {
+    (1..=BLOCKS)
+        .zip(blocks)
+        .find(|(index, value)| match allowed.get(index) {
+            Some(values) => !values.contains(value),
+            None => value.0 != [0; 48],
+        })
 }
 
 /// The evidence's chain verified up to one of `roots`, its signature verified with the leaf
@@ -650,15 +655,25 @@ fn device_id_fwid(value: &[u8], spki: &[u8]) -> Option<[u8; 48]> {
     let ([], fwid) = Any::from_der(after_key).ok()? else {
         return None;
     };
-    let (digest, hash_alg) = Oid::from_der(fwid.data).ok()?;
-    let ([], digest) = Any::from_der(digest).ok()? else {
-        return None;
-    };
-    if hash_alg == OID_NIST_HASH_SHA384 && digest.tag() == Tag::OctetString {
-        digest.data.try_into().ok()
+    let (is_sha384, digest) = fwid_digest(fwid.data)?;
+    if is_sha384 {
+        digest.try_into().ok()
     } else {
         None
     }
+}
+
+/// The digest of a `{ hashAlg OID, digest OCTET STRING }` pair and whether it is a SHA-384
+/// digest. `None` when the pair does not parse.
+fn fwid_digest(der: &[u8]) -> Option<(bool, &[u8])> {
+    let (digest, hash_alg) = Oid::from_der(der).ok()?;
+    let ([], digest) = Any::from_der(digest).ok()? else {
+        return None;
+    };
+    Some((
+        hash_alg == OID_NIST_HASH_SHA384 && digest.tag() == Tag::OctetString,
+        digest.data,
+    ))
 }
 
 struct TcbInfo {
@@ -689,13 +704,12 @@ fn tcb_info(value: &[u8]) -> Option<TcbInfo> {
         last_tag = Some(field.tag().0);
         if field.tag() == Tag(6) {
             let (_, fwid) = Any::from_der(field.data).ok()?;
-            let (digest, hash_alg) = Oid::from_der(fwid.data).ok()?;
-            let ([], digest) = Any::from_der(digest).ok()? else {
-                return None;
+            let (is_sha384, digest) = fwid_digest(fwid.data)?;
+            info.fwid = if is_sha384 {
+                digest.try_into().ok()
+            } else {
+                None
             };
-            info.fwid = (hash_alg == OID_NIST_HASH_SHA384 && digest.tag() == Tag::OctetString)
-                .then(|| digest.data.try_into().ok())
-                .flatten();
         } else if field.tag() == Tag(7) {
             // OperationalFlags bits notSecure (1), recovery (2) and debug (3): the first content
             // byte after the unused-bits count, most significant bit first. A B300 leaf sets

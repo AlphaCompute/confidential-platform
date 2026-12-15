@@ -26,10 +26,12 @@ use serde_json::{Value, json};
 use wasm_bindgen::{JsCast, JsError, JsValue};
 use wasm_bindgen_test::wasm_bindgen_test;
 
-const CA: &str = include_str!("../../../testdata/channel/ca.pem");
-const LEAF: &str = include_str!("../../../testdata/channel/leaf.pem");
-const LEAF_KEY: &str = include_str!("../../../testdata/channel/leaf-key.pem");
-const COMPOSE: &str = include_str!("../../../testdata/channel/app-compose.json");
+mod common;
+#[path = "common/pem.rs"]
+mod pem;
+use common::{CA, COMPOSE, LEAF, LEAF_KEY};
+use pem::der;
+
 const PLATFORM_DOCUMENT: &str = include_str!("../../../testdata/channel/platform-document.json");
 const KMS_LEAF: &str = include_str!("../../../testdata/channel/kms-leaf.pem");
 const KMS_LEAF_KEY: &str = include_str!("../../../testdata/channel/kms-leaf-key.pem");
@@ -69,13 +71,6 @@ fn expected() -> String {
         "revisions": [alpha_core::compose_hash(COMPOSE)],
     })
     .to_string()
-}
-
-fn der(pem: &str) -> Vec<u8> {
-    x509_parser::pem::parse_x509_pem(pem.as_bytes())
-        .unwrap()
-        .1
-        .contents
 }
 
 fn responder() -> Responder {

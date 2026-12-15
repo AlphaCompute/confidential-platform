@@ -168,15 +168,7 @@ pub async fn create(
             json!({ "links": new.links, "deploy_key": { "id": id, "scopes": request.scopes } });
         created = json!({ "org_id": org_id, "deploy_key": { "id": id, "token": token, "scopes": request.scopes } });
     }
-    audit(
-        &mut tx,
-        &caller,
-        org_id,
-        action,
-        &org_id.to_string(),
-        details,
-    )
-    .await?;
+    audit(&mut tx, &caller, org_id, action, &org_id, details).await?;
     tx.commit().await?;
     Ok((status, Json(created)))
 }
@@ -279,15 +271,7 @@ pub async fn disable(
     if disabled.rows_affected() == 0 {
         return Err(Error::NotFound);
     }
-    audit(
-        &mut tx,
-        &caller,
-        org_id,
-        "org.disable",
-        &org_id.to_string(),
-        json!({}),
-    )
-    .await?;
+    audit(&mut tx, &caller, org_id, "org.disable", &org_id, json!({})).await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -313,15 +297,7 @@ pub async fn revoke_key(
     if revoked.rows_affected() == 0 {
         return Err(Error::NotFound);
     }
-    audit(
-        &mut tx,
-        &caller,
-        org_id,
-        "key.revoke",
-        &key_id.to_string(),
-        json!({}),
-    )
-    .await?;
+    audit(&mut tx, &caller, org_id, "key.revoke", &key_id, json!({})).await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }

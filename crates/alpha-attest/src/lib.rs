@@ -821,11 +821,10 @@ mod tests {
     }
 
     fn captured_at(dir: &std::path::Path) -> SystemTime {
-        let text = std::fs::read_to_string(dir.join("captured_at.txt")).unwrap();
-        let secs = chrono::DateTime::parse_from_rfc3339(text.trim())
+        let text = std::fs::read(dir.join("captured_at.txt")).unwrap();
+        chrono::DateTime::parse_from_rfc3339(std::str::from_utf8(&text).unwrap().trim())
             .unwrap()
-            .timestamp();
-        UNIX_EPOCH + std::time::Duration::from_secs(secs as u64)
+            .into()
     }
 
     /// `verify_quote` used standalone, over a third party's quote and our own policy —

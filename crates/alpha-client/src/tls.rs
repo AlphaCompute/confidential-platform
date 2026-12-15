@@ -6,7 +6,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use alpha_core::{ComposeHash, OrgId};
+use alpha_attest::AttestationResult;
+use alpha_core::{AppId, ComposeHash, OrgId};
 use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use hyper_util::server::conn::auto::Builder;
 use hyper_util::server::graceful::GracefulShutdown;
@@ -27,9 +28,41 @@ use rustls::time_provider::TimeProvider;
 use rustls::{ClientConfig, DigitallySignedStruct, RootCertStore, ServerConfig, SignatureScheme};
 use tokio::net::TcpListener;
 use tokio_rustls::TlsAcceptor;
+use zeroize::Zeroizing;
 
 use crate::Error;
-use crate::runtime::RuntimeIdentity;
+
+/// What `/v1/identity` serves: who this Instance is, and the TLS material to serve its Endpoint.
+pub struct RuntimeIdentity {
+    pub app_id: AppId,
+    pub org_id: OrgId,
+    pub compose_hash: ComposeHash,
+    /// PEM, leaf first, as the runtime serves it.
+    pub certificate_chain: String,
+    pub tls_private_key: Zeroizing<Vec<u8>>,
+    pub attestation_result: AttestationResult,
+    /// The Instance's measured `app-compose.json`, exact bytes; its SHA-256 is `compose_hash`.
+    /// None in a Kata pod.
+    pub app_compose: Option<String>,
+    /// A Kata pod's init-data TOML, exact bytes; its SHA-256 is `compose_hash`. None on dstack,
+    /// and in a pod that does not mount its init-data annotation into the runtime.
+    pub init_data: Option<String>,
+}
+
+impl std::fmt::Debug for RuntimeIdentity {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RuntimeIdentity")
+            .field("app_id", &self.app_id)
+            .field("org_id", &self.org_id)
+            .field("compose_hash", &self.compose_hash)
+            .field("certificate_chain", &self.certificate_chain)
+            .field("tls_private_key", &"<redacted>")
+            .field("attestation_result", &self.attestation_result)
+            .field("app_compose", &self.app_compose)
+            .field("init_data", &self.init_data)
+            .finish()
+    }
+}
 
 pub fn provider() -> Arc<CryptoProvider> {
     Arc::new(CryptoProvider {

@@ -6,9 +6,11 @@
     clippy::arithmetic_side_effects
 )]
 
+mod common;
+
 use std::fs;
 use std::path::PathBuf;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::SystemTime;
 
 use alpha_attest::{
     AppraisalError, Collateral, InitDataMismatch, KataAppraised, PlatformDocument, VerifiedQuote,
@@ -29,13 +31,7 @@ fn collateral() -> Collateral {
 }
 
 fn now() -> SystemTime {
-    let captured_at = String::from_utf8(read("captured_at.txt")).unwrap();
-    UNIX_EPOCH
-        + Duration::from_secs(
-            chrono::DateTime::parse_from_rfc3339(captured_at.trim())
-                .unwrap()
-                .timestamp() as u64,
-        )
+    common::captured_at(&read("captured_at.txt"))
 }
 
 fn doc_json() -> Value {

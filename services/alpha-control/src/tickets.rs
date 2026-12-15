@@ -77,8 +77,7 @@ pub async fn claim(
     let holder = rooted.then(Uuid::now_v7);
     let (ticket, code) = open(&mut tx, "claim", org_id, None, None, holder, "72 hours").await?;
     // The code redeems the ticket, so the audit row names only the Organization.
-    let object = org_id.to_string();
-    audit(&mut tx, &caller, org_id, "ticket.claim", &object, json!({})).await?;
+    audit(&mut tx, &caller, org_id, "ticket.claim", &org_id, json!({})).await?;
     tx.commit().await?;
     let url = format!("{}/claim#{ticket}", state.signer_url);
     Ok((

@@ -1,12 +1,6 @@
-//! The connectors broker: an App of its own that exchanges a provider's authorization code
-//! with a PKCE verifier only it holds, and keeps the refresh token sealed under a key only
-//! Instances of this App receive from the KMS. A member is the P-256 key its browser holds: the
-//! page opens an attested channel to this Instance through the tenant's backend and sends every
-//! connect, finish, list and disconnect sealed and signed by that key, so the backend relays
-//! ciphertext and cannot act for anyone. An attested Instance reads through `/proxy` inside its
-//! provider's read list only with a grant the member's key signed for that Instance's leaf, and
-//! an export goes through `/write` inside the write list only sealed and signed by the member for
-//! that one request. The member's access token is attached here and never leaves.
+//! The member's key signs every connect, grant and export, so the tenant's backend relays
+//! ciphertext and cannot act for anyone. The member's access token is attached here and never
+//! leaves.
 
 #![cfg_attr(
     test,
@@ -34,6 +28,7 @@ use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
+use serde::de::DeserializeOwned;
 use serde_json::json;
 use sqlx::PgPool;
 use zeroize::Zeroizing;
@@ -227,6 +222,10 @@ impl IntoResponse for Error {
     }
 }
 
+pub(crate) fn parse_body<T: DeserializeOwned>(body: &[u8]) -> Result<T, Error> {
+    serde_json::from_slice(body).map_err(|e| Error::Malformed(format!("body: {e}")))
+}
+
 pub fn random<const N: usize>() -> Result<[u8; N], Error> {
     let mut out = [0u8; N];
     getrandom::fill(&mut out).map_err(|e| Error::internal(format!("rng: {e}")))?;
@@ -262,11 +261,11 @@ impl FromRequestParts<Arc<AppState>> for AuthedCorpus {
     }
 }
 
-/// An Instance's leaf, already chained to the KMS CA in the handshake, and the SHA-256 of its
-/// SPKI, which a grant must name as its `aud`. A KMS node's leaf chains to the same CA but does
+/// An Instance's leaf, already chained to the KMS CA in the handshake, and the SHA-256 label of
+/// its SPKI, which a grant must name as its `aud`. A KMS node's leaf chains to the same CA but does
 /// not carry an Instance's SANs.
 pub struct AuthedInstance {
-    pub aud: [u8; 32],
+    pub aud: String,
 }
 
 impl<S: Sync> FromRequestParts<S> for AuthedInstance {
@@ -281,7 +280,8 @@ impl<S: Sync> FromRequestParts<S> for AuthedInstance {
         alpha_client::tls::uri_sans(leaf)
             .and_then(|sans| alpha_client::tls::parse_instance_sans(&sans))
             .map_err(|_| Error::CertInvalid)?;
-        let aud = alpha_client::tls::spki_sha256(leaf).ok_or(Error::CertInvalid)?;
+        let spki = alpha_client::tls::spki_of(leaf).map_err(|_| Error::CertInvalid)?;
+        let aud = alpha_channel::sha256_label(&spki);
         Ok(AuthedInstance { aud })
     }
 }

@@ -14,7 +14,7 @@ use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use serde_json::{Value, json};
 
-use crate::{Error, RevisionText, Runtime};
+use crate::{Error, Runtime};
 
 pub fn router(runtime: Arc<Runtime>) -> Router {
     Router::new()
@@ -59,11 +59,7 @@ impl IntoResponse for Error {
 
 pub fn identity_json(runtime: &Runtime) -> Result<Value, Error> {
     let attested = runtime.attested().ok_or(Error::NotAttested)?;
-    let (app_compose, init_data) = match &runtime.revision {
-        Some(RevisionText::Compose(compose)) => (Some(compose), None),
-        Some(RevisionText::InitData(init_data)) => (None, Some(init_data)),
-        None => (None, None),
-    };
+    let (app_compose, init_data) = runtime.revision_text();
     Ok(json!({
         "app_id": attested.identity.app_id,
         "org_id": attested.identity.org_id,

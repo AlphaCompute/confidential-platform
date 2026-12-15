@@ -6,8 +6,6 @@
     clippy::arithmetic_side_effects
 )]
 
-use std::time::SystemTime;
-
 use alpha_channel::Error;
 use alpha_channel::handshake::{Initiator, Responder, ServerHello};
 use alpha_channel::secret::{self, Sealed};
@@ -16,13 +14,18 @@ use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use serde_json::{Value, json};
 
-const CA: &str = include_str!("../../../testdata/channel/ca.pem");
+#[path = "common/clock.rs"]
+mod clock;
+mod common;
+#[path = "common/pem.rs"]
+mod pem;
+use clock::at;
+use common::{CA, COMPOSE, LEAF, LEAF_KEY};
+use pem::der;
+
 const FOREIGN_CA: &str = include_str!("../../../testdata/channel/foreign-ca.pem");
-const LEAF: &str = include_str!("../../../testdata/channel/leaf.pem");
-const LEAF_KEY: &str = include_str!("../../../testdata/channel/leaf-key.pem");
 const KMS_LEAF: &str = include_str!("../../../testdata/channel/kms-leaf.pem");
 const KMS_LEAF_KEY: &str = include_str!("../../../testdata/channel/kms-leaf-key.pem");
-const COMPOSE: &str = include_str!("../../../testdata/channel/app-compose.json");
 const KMS_COMPOSE: &str = include_str!("../../../testdata/manifest/06-kms-node/app-compose.json");
 
 const NOW: &str = "2026-06-01T00:00:00Z";
@@ -30,19 +33,6 @@ const VALUE: &[u8] = b"correct horse battery staple";
 
 fn org() -> OrgId {
     "01920000-0000-7000-8000-000000000001".parse().unwrap()
-}
-
-fn at(rfc3339: &str) -> SystemTime {
-    chrono::DateTime::parse_from_rfc3339(rfc3339)
-        .unwrap()
-        .into()
-}
-
-fn der(pem: &str) -> Vec<u8> {
-    x509_parser::pem::parse_x509_pem(pem.as_bytes())
-        .unwrap()
-        .1
-        .contents
 }
 
 fn node() -> Responder {

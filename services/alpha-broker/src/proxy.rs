@@ -1,10 +1,5 @@
-//! `POST /proxy`: an attested Instance presents a grant the member's key signed for its leaf, one
-//! of the connections the grant names and a read on that connection's provider's read list.
-//! `POST /write`: the tenant's backend relays, sealed on a channel, one export the member's key
-//! signed for that request alone, on the provider's write list. The broker attaches the member's
-//! access token and answers with the provider's status, content type and body. Neither route
-//! reaches the other's list, nothing outside them reaches the provider, and no token leaves the
-//! broker.
+//! `/proxy` reads only with a grant the member's key signed for the Instance's leaf, `/write` only
+//! with an export signed for that request. Neither route reaches the other's list.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
@@ -27,7 +22,7 @@ use alpha_channel::member::{MemberDocument, parse_grant};
 use alpha_core::context;
 
 use crate::channel::Sealed;
-use crate::connect::{parse_body, spend, verify};
+use crate::connect::{spend, verify};
 use crate::oauth::{self, Entry, Provider, RefreshError};
 use crate::{AppState, AuthedCorpus, AuthedInstance, Error, store};
 
@@ -138,26 +133,31 @@ pub fn mcp_call_allowed(tools: &[&str], body: Option<&Value>) -> bool {
     }
 }
 
+struct Target {
+    provider: &'static Provider,
+    entry: &'static Entry,
+    url: Url,
+    headers: HeaderMap,
+}
+
 /// The live connection of the member, its provider, the entry of `list` the request matches,
 /// the caller's headers and, for an MCP server, the tool called, checked in that order; a dead
 /// connection is refused last.
-#[allow(clippy::too_many_arguments)]
 async fn target(
     state: &AppState,
-    member: &[u8],
-    id: Uuid,
+    (id, member): (Uuid, &[u8]),
     method: &str,
-    url: &Url,
+    url: Url,
     headers: Option<BTreeMap<String, String>>,
     body: Option<&Value>,
     list: fn(&Provider) -> &'static [Entry],
-) -> Result<(&'static Provider, &'static Entry, HeaderMap), Error> {
+) -> Result<Target, Error> {
     let (provider, dead) = store::load_connection(&state.pool, id, member)
         .await?
         .ok_or(Error::NotFound)?;
     let provider = oauth::provider(&provider)
         .ok_or_else(|| Error::internal("a connection names an unknown provider"))?;
-    let entry = allowed(list(provider), method, url).ok_or(Error::NotAllowed)?;
+    let entry = allowed(list(provider), method, &url).ok_or(Error::NotAllowed)?;
     let headers = check_headers(provider, headers)?;
     if provider
         .mcp_tools
@@ -168,12 +168,17 @@ async fn target(
     if dead {
         return Err(Error::ReconnectRequired);
     }
-    Ok((provider, entry, headers))
+    Ok(Target {
+        provider,
+        entry,
+        url,
+        headers,
+    })
 }
 
-/// The member key that signed `wire` for the Instance whose leaf SPKI hashes to `aud`, when the
+/// The member key that signed `wire` for the Instance whose leaf SPKI carries the label `aud`, when the
 /// grant is live now and names `id` among connections that are all that key's.
-async fn granted(state: &AppState, aud: &[u8; 32], wire: &str, id: Uuid) -> Result<Vec<u8>, Error> {
+async fn granted(state: &AppState, aud: &str, wire: &str, id: Uuid) -> Result<Vec<u8>, Error> {
     let signed = parse_grant(wire).map_err(|e| Error::Malformed(e.to_string()))?;
     // The grant's connections can be read only once it verifies, so it is verified under the
     // requested connection's key, and every connection it names must then hold that same key.
@@ -200,7 +205,7 @@ async fn granted(state: &AppState, aud: &[u8; 32], wire: &str, id: Uuid) -> Resu
         return Err(Error::NotFound);
     }
     if listed.iter().any(|(_, other)| *other != key)
-        || grant.aud != format!("sha256:{}", hex::encode(aud))
+        || grant.aud != aud
         || !grant.connections.contains(&id)
     {
         return Err(Error::GrantInvalid);
@@ -232,16 +237,15 @@ pub async fn proxy(
     instance: AuthedInstance,
     body: Bytes,
 ) -> Result<Relayed, Error> {
-    let request: ProxyRequest = parse_body(&body)?;
+    let request: ProxyRequest = crate::parse_body(&body)?;
     let url = parse_url(&request.url)?;
     let id = request.connection_id;
     let member = granted(&state, &instance.aud, &request.grant, id).await?;
-    let (provider, entry, headers) = target(
+    let target = target(
         &state,
-        &member,
-        id,
+        (id, &member),
         &request.method,
-        &url,
+        url,
         request.headers,
         request.body.as_ref(),
         |p| p.reads,
@@ -253,7 +257,7 @@ pub async fn proxy(
         .transpose()
         .map_err(|e| Error::internal(format!("body: {e}")))?
         .map(|v| (HeaderValue::from_static("application/json"), Bytes::from(v)));
-    forward(&state, id, &member, provider, entry, url, headers, payload).await
+    forward(&state, id, &member, target, payload).await
 }
 
 /// The member's export as the page seals it: the signed document and the bytes it hashes.
@@ -274,7 +278,7 @@ pub async fn write(
     sealed: Sealed,
 ) -> Response {
     let result = async {
-        let signed: SignedWrite = parse_body(&sealed.plaintext)?;
+        let signed: SignedWrite = sealed.json()?;
         let (member, document) = verify(
             context::CONNECTOR_WRITE,
             &signed.document,
@@ -297,19 +301,18 @@ pub async fn write(
         }
         let url = parse_url(&write.url)?;
         let id = write.connection_id;
-        let (provider, entry, headers) = target(
+        let target = target(
             &state,
-            &member,
-            id,
+            (id, &member),
             &write.method,
-            &url,
+            url,
             signed.headers,
             None,
             |p| p.writes,
         )
         .await?;
         let payload = Some((content_type, Bytes::from(bytes)));
-        let relayed = forward(&state, id, &member, provider, entry, url, headers, payload).await?;
+        let relayed = forward(&state, id, &member, target, payload).await?;
         Ok(json!({
             "status": relayed.status.as_u16(),
             "content_type": relayed.content_type.as_ref().and_then(|v| v.to_str().ok()),
@@ -322,17 +325,19 @@ pub async fn write(
 
 /// Sends the entry's method to `url` with the member's access token; a 401 on a cached token
 /// drops it, refreshes once and retries once.
-#[allow(clippy::too_many_arguments)]
 async fn forward(
     state: &AppState,
     id: Uuid,
     member: &[u8],
-    provider: &Provider,
-    entry: &Entry,
-    url: Url,
-    headers: HeaderMap,
+    target: Target,
     payload: Option<(HeaderValue, Bytes)>,
 ) -> Result<Relayed, Error> {
+    let Target {
+        provider,
+        entry,
+        url,
+        headers,
+    } = target;
     let mut retried = false;
     loop {
         let token = access_token(state, id, member, provider).await?;

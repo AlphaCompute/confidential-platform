@@ -10,8 +10,6 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use serde::{Deserialize, Serialize};
 use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory};
 
-use crate::InitDataError;
-
 const MAX_PER_DIRECTION: usize = 32;
 const MAX_JUSTIFICATION: usize = 200;
 const MAX_MARKS_IN_A_ROW: u8 = 4;
@@ -85,7 +83,7 @@ impl Openings {
     /// characters (letters, marks, numbers, punctuation, symbols, spaces) with a letter or digit
     /// and at most 4 combining marks in a row;
     /// at most 32 per direction, none twice.
-    pub fn parse(toml: &str) -> Result<Self, InitDataError> {
+    pub fn parse(toml: &str) -> Result<Self, String> {
         let openings: Self = toml::from_str(toml).map_err(|e| bad("network.toml", e))?;
         check("ingress", &openings.ingress)?;
         check("egress", &openings.egress)?;
@@ -93,8 +91,8 @@ impl Openings {
     }
 }
 
-fn bad(entry: impl std::fmt::Display, why: impl std::fmt::Display) -> InitDataError {
-    InitDataError::Network(format!("{entry}: {why}"))
+fn bad(entry: impl std::fmt::Display, why: impl std::fmt::Display) -> String {
+    format!("{entry}: {why}")
 }
 
 /// The approver signs this text, so it must render as what it says: no controls, separators,
@@ -141,7 +139,7 @@ fn justification_ok(text: &str) -> bool {
         })
 }
 
-fn check(direction: &str, list: &[Opening]) -> Result<(), InitDataError> {
+fn check(direction: &str, list: &[Opening]) -> Result<(), String> {
     if list.len() > MAX_PER_DIRECTION {
         return Err(bad(
             direction,
@@ -255,7 +253,7 @@ mod tests {
         for n in [5, 150] {
             let why = format!("a{}", "\\u0346".repeat(n));
             let err = Openings::parse(&entry(80, "198.51.100.0/24", &why)).unwrap_err();
-            assert!(err.to_string().contains("combining marks"));
+            assert!(err.contains("combining marks"));
         }
         let joined = format!("a{}\\u200d{}", "\\u0346".repeat(3), "\\u0346".repeat(2));
         assert!(Openings::parse(&entry(80, "198.51.100.0/24", &joined)).is_err());
@@ -371,7 +369,7 @@ mod tests {
             ),
         ];
         for (toml, fragment) in cases {
-            let err = Openings::parse(&toml).unwrap_err().to_string();
+            let err = Openings::parse(&toml).unwrap_err();
             assert!(err.contains(fragment), "{toml}: {err}");
         }
     }

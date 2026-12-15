@@ -19,6 +19,7 @@ use tokio::time::{Instant, timeout};
 use zeroize::Zeroizing;
 
 use crate::tls::InstanceCert;
+pub use crate::tls::RuntimeIdentity;
 use crate::{Error, decode};
 
 pub const SOCKET_PATH: &str = "/run/alpha/runtime.sock";
@@ -174,38 +175,6 @@ impl RuntimeSocket {
 impl Default for RuntimeSocket {
     fn default() -> Self {
         Self::at(SOCKET_PATH)
-    }
-}
-
-/// What `/v1/identity` serves: who this Instance is, and the TLS material to serve its Endpoint.
-pub struct RuntimeIdentity {
-    pub app_id: AppId,
-    pub org_id: OrgId,
-    pub compose_hash: ComposeHash,
-    /// PEM, leaf first, as the runtime serves it.
-    pub certificate_chain: String,
-    pub tls_private_key: Zeroizing<Vec<u8>>,
-    pub attestation_result: AttestationResult,
-    /// The Instance's measured `app-compose.json`, exact bytes; its SHA-256 is `compose_hash`.
-    /// None in a Kata pod.
-    pub app_compose: Option<String>,
-    /// A Kata pod's init-data TOML, exact bytes; its SHA-256 is `compose_hash`. None on dstack,
-    /// and in a pod that does not mount its init-data annotation into the runtime.
-    pub init_data: Option<String>,
-}
-
-impl std::fmt::Debug for RuntimeIdentity {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("RuntimeIdentity")
-            .field("app_id", &self.app_id)
-            .field("org_id", &self.org_id)
-            .field("compose_hash", &self.compose_hash)
-            .field("certificate_chain", &self.certificate_chain)
-            .field("tls_private_key", &"<redacted>")
-            .field("attestation_result", &self.attestation_result)
-            .field("app_compose", &self.app_compose)
-            .field("init_data", &self.init_data)
-            .finish()
     }
 }
 

@@ -1,7 +1,7 @@
 //! `alpha deploy`: the tenant's YAML → `app-compose.json` in Phala's form → registered as a
 //! Revision under the admin key → shroud-go's deploy route under the organization's API key.
 
-use alpha_client::{Client, Probe, sign};
+use alpha_client::{Client, sign};
 use alpha_core::{AppId, ComposeHash, KeyId, check_registration, context, phala};
 use ed25519_dalek::SigningKey;
 use reqwest::Method;
@@ -10,7 +10,8 @@ use serde_json::{Map, Value, json};
 use serde_yaml_ng::{Mapping, Value as Yaml};
 use std::time::{Duration, Instant};
 
-use crate::instances::shroud_call;
+use crate::instances::{POLL, shroud_call};
+pub use crate::instances::{Shroud, wait_for_attestation};
 
 pub mod wrap;
 
@@ -299,60 +300,6 @@ pub fn kms_compose(app_id: AppId, image: &str, dev_root: bool) -> Result<String,
     root.insert(key("services"), Yaml::Mapping(services));
     let yaml = serde_yaml_ng::to_string(&root).map_err(|e| e.to_string())?;
     envelope(app_id, yaml, &envs, dev_root)
-}
-
-pub struct Shroud {
-    pub url: String,
-    pub api_key: String,
-}
-
-/// How often the Endpoint is probed while waiting; a CVM takes minutes to boot, so there is
-/// nothing to gain from asking faster.
-const POLL: Duration = Duration::from_secs(5);
-
-/// Polls the App's Endpoint until an Instance answers under `expected`. Success is a handshake
-/// whose chain ends at the KMS CA and whose leaf names that Revision, so it proves the Instance
-/// attested within its certificate's hour. The previous Instance
-/// answering under its own Revision is the normal middle of an in-place deploy, not an error.
-pub async fn wait_for_attestation(
-    url: &str,
-    kms_ca_pem: &str,
-    expected: ComposeHash,
-    deadline: Duration,
-) -> Result<Value, String> {
-    let started = Instant::now();
-    loop {
-        let last = match alpha_client::probe_instance(
-            url,
-            kms_ca_pem,
-            &expected,
-            alpha_client::system_time_provider(),
-        )
-        .await
-        {
-            Ok(Probe::Attested(sans)) => {
-                return Ok(json!({
-                    "url": url,
-                    "compose_hash": sans.compose_hash.to_string(),
-                    "app_id": sans.app_id.to_string(),
-                    "runtime_pubkey_sha256": sans.runtime_pubkey_sha256_hex,
-                }));
-            }
-            Ok(Probe::OtherRevision(sans)) => {
-                format!("another Revision is still serving: {}", sans.compose_hash)
-            }
-            Ok(Probe::Silent(why)) => why,
-            Err(e) => return Err(format!("probe: {e}")),
-        };
-        if started.elapsed() >= deadline {
-            return Err(format!(
-                "{url} did not attest under {expected} within {}s: {last}. The reason a KMS \
-                 refused, if it did, is in the Instance's log",
-                deadline.as_secs()
-            ));
-        }
-        tokio::time::sleep(POLL).await;
-    }
 }
 
 /// Registers `revision`, then deploys it through shroud-go with `deploy` as the body unless

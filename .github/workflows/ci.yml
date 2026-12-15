@@ -150,13 +150,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: sqlx offline data is current
         run: |
-          if [ -d services ]; then
-            cargo install sqlx-cli --no-default-features --features postgres,rustls --locked
-            cargo sqlx migrate run --source services/alpha-kms/migrations
-            cargo sqlx prepare --workspace --check -- --all-targets
-          else
-            echo "no service crate yet; skipping"
-          fi
+          cargo install sqlx-cli --no-default-features --features postgres,rustls --locked
+          cargo sqlx migrate run --source services/alpha-kms/migrations
+          cargo sqlx prepare --workspace --check -- --all-targets
       - run: cargo test --workspace
 
   lints:

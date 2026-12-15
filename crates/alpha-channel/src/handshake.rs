@@ -11,7 +11,7 @@
 use std::fmt;
 use std::time::SystemTime;
 
-use alpha_core::{AppId, ComposeHash, OrgId, context, signing_digest};
+use alpha_core::{AppId, ComposeHash, OrgId, context};
 use alpha_crypto::{KEM_NAME, PrivateKey};
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
@@ -33,7 +33,7 @@ use crate::cert::{
 };
 use crate::frame::Channel;
 use crate::{
-    ECDSA_P256, Error, NamedSignature, from_unix_seconds, p256_signature, random, rfc3339,
+    ECDSA_P256, Error, NamedSignature, digest, from_unix_seconds, p256_signature, random, rfc3339,
     sha256_label,
 };
 
@@ -116,11 +116,6 @@ fn signed_document(
         "compose_hash": compose_hash.to_string(),
         "now": now,
     })
-}
-
-fn digest(document: &Value) -> Result<[u8; 32], Error> {
-    signing_digest(context::INNER_CHANNEL, document)
-        .map_err(|e| Error::Malformed(format!("handshake document: {e}")))
 }
 
 type Key = Zeroizing<[u8; 32]>;
@@ -296,8 +291,11 @@ impl Initiator {
             &compose_hash,
             &hello.now,
         );
-        key.verify(&digest(&document)?, &signature)
-            .map_err(|_| refuse("signature does not verify under the leaf key"))?;
+        key.verify(
+            &digest(context::INNER_CHANNEL, "handshake document", &document)?,
+            &signature,
+        )
+        .map_err(|_| refuse("signature does not verify under the leaf key"))?;
 
         let enc = <XWing as Kem>::EncappedKey::from_bytes(&enc)
             .map_err(|_| refuse("enc is not an X-Wing encapsulation"))?;
@@ -432,7 +430,11 @@ impl Responder {
         );
         let signature: Signature = self
             .key
-            .try_sign(&digest(&document)?)
+            .try_sign(&digest(
+                context::INNER_CHANNEL,
+                "handshake document",
+                &document,
+            )?)
             .map_err(|_| Error::Seal)?;
         let (c2s, s2c) = direction_keys(|label, out| ctx.export(label, out))?;
 

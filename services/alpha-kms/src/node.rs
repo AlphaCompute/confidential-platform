@@ -22,7 +22,7 @@ use zeroize::Zeroizing;
 use crate::audit;
 use crate::body::Body;
 use crate::error::ApiError;
-use crate::instance::{check_nonce, collateral, decode32};
+use crate::instance::{check_nonce, decode32};
 use crate::keys::{self, aead_open, aead_seal};
 use crate::{Intermediates, Node, Phase, certs, random};
 
@@ -40,7 +40,7 @@ pub async fn evidence(
     Query(query): Query<NonceQuery>,
 ) -> Result<Json<NodeEvidence>, ApiError> {
     let nonce = decode32("nonce", &query.nonce)?;
-    let xwing = node.xwing_key.public();
+    let xwing = node.xwing_public();
     let rd = report_data(&node.runtime_spki, &nonce, Some(xwing.as_bytes()));
     Ok(Json(NodeEvidence {
         evidence: node.evidence(&rd)?,
@@ -61,7 +61,7 @@ pub async fn bootstrap(
     }
     let aad = runtime_spki_sha256(&node);
     let body = alpha_crypto::open(
-        &node.xwing_key,
+        node.xwing_key(),
         INFO_NODE_BOOTSTRAP,
         &aad,
         &request.body_hpke,
@@ -81,7 +81,7 @@ pub async fn bootstrap(
     let tenant_kek_root = Zeroizing::new(random()?);
     let (ca_key_der, ca_cert_der) = certs::new_ca(now)?;
     let ca_key_der = Zeroizing::new(ca_key_der);
-    let mut tx = node.pool.begin().await?;
+    let mut tx = node.begin().await?;
     let inserted = sqlx::query!(
         "insert into intermediate_keys (purpose, wrapped, public_part) values
            ('tenant-kek-root', $1, null), ('ca', $2, $3) on conflict (purpose) do nothing",
@@ -147,7 +147,7 @@ pub async fn bootstrap(
 
 fn root_kek(_node: &Node) -> Result<Zeroizing<[u8; 32]>, ApiError> {
     #[cfg(feature = "dev-root")]
-    if let Some(root) = &_node.config.dev_root_kek {
+    if let Some(root) = _node.dev_root_kek() {
         return Ok(root.clone());
     }
     Ok(Zeroizing::new(random()?))
@@ -176,7 +176,7 @@ pub async fn serve_from_root(node: &Node, root: &[u8; 32]) -> Result<(), ApiErro
     }
     let keys = unwrap_intermediates(node, root).await?;
     if node.is_kata() {
-        set_role_password(&node.pool, root).await?;
+        set_role_password(node.executor(), root).await?;
     }
     node.start_serving(keys)?;
     on_database(node).await;
@@ -203,11 +203,11 @@ pub async fn unwrap_intermediates(node: &Node, root: &[u8; 32]) -> Result<Interm
     let tenant = sqlx::query_scalar!(
         "select wrapped from intermediate_keys where purpose = 'tenant-kek-root'"
     )
-    .fetch_optional(&node.pool)
+    .fetch_optional(node.executor())
     .await?;
     let ca =
         sqlx::query!("select wrapped, public_part from intermediate_keys where purpose = 'ca'")
-            .fetch_optional(&node.pool)
+            .fetch_optional(node.executor())
             .await?;
     let tenant_kek_root = <[u8; 32]>::try_from(unwrap("tenant-kek-root", tenant)?.as_slice())
         .map(Zeroizing::new)
@@ -226,7 +226,7 @@ pub async fn unseal(
 ) -> Result<Json<Value>, ApiError> {
     let aad = runtime_spki_sha256(&node);
     let share = alpha_crypto::open(
-        &node.xwing_key,
+        node.xwing_key(),
         INFO_UNSEAL_SHARE,
         &aad,
         &request.share_hpke,
@@ -260,7 +260,7 @@ pub async fn unseal(
         }
         // On Kata a wrong root is also a wrong database password: keep the refusal, not that.
         if audit::node("node.unseal", "denied", e.details())
-            .insert(&node.pool)
+            .insert(node.executor())
             .await
             .is_err()
         {
@@ -269,7 +269,7 @@ pub async fn unseal(
         return Err(e);
     }
     audit::node("node.unseal", "ok", json!({}))
-        .insert(&node.pool)
+        .insert(node.executor())
         .await?;
     Ok(Json(json!({ "sealed": false, "shares": 2 })))
 }
@@ -294,7 +294,7 @@ pub async fn join(
         Err(e) => (e.outcome(), e.details()),
     };
     audit::node("node.join", outcome, details)
-        .insert(&node.pool)
+        .insert(node.executor())
         .await?;
     result?;
     let keys = node.intermediates()?;
@@ -318,7 +318,7 @@ async fn join_inner(
     let doc = node
         .platform_document()
         .ok_or_else(|| ApiError::new("attestation_unknown", "no platform document"))?;
-    let collateral = collateral(node, request.evidence.quote()).await?;
+    let collateral = node.fetch_collateral(request.evidence.quote()).await?;
     let appraised = request.evidence.appraise(
         &nonce,
         spki,
@@ -339,7 +339,7 @@ async fn join_inner(
              and ts > now() - interval '10 minutes')",
         keys::sha256_hex(spki),
     )
-    .fetch_one(&node.pool)
+    .fetch_one(node.executor())
     .await?;
     if !requested.unwrap_or(false) {
         return Err(ApiError::new(
@@ -356,7 +356,7 @@ pub async fn try_join(node: &Node) -> Result<(), ApiError> {
     let doc = node
         .platform_document()
         .ok_or_else(|| ApiError::internal("no platform document to pin the other node"))?;
-    for endpoint in &node.config.kms_endpoints {
+    for endpoint in node.kms_endpoints() {
         // One node per client: the nonce is bound to the node that minted it.
         let client = join_client(node, endpoint, &doc.kms_ca_pem, &doc.kms_revisions)?;
         if !client.ready().await.is_ok_and(|r| !r.sealed) {
@@ -389,10 +389,10 @@ async fn join_via(
             "ok",
             json!({ "runtime_pubkey_sha256": keys::sha256_hex(&node.runtime_spki), "endpoint": endpoint }),
         )
-        .insert(&node.pool)
+        .insert(node.executor())
         .await?;
     }
-    let xwing = node.xwing_key.public();
+    let xwing = node.xwing_public();
     let rd = report_data(&node.runtime_spki, &nonce, Some(xwing.as_bytes()));
     let reply = client
         .join(&JoinRequest {
@@ -443,10 +443,10 @@ fn join_client(
     let internal = |e: alpha_client::Error| ApiError::internal(e.to_string());
     let ca = alpha_client::tls::cert_from_pem(kms_ca_pem).map_err(internal)?;
     let pin = Pin::CaAndRevisions(ca, revisions.iter().map(|r| r.compose_hash).collect());
-    let cert = certs::self_signed(&certs::key_pair(&node.runtime_pkcs8)?, node.now())?;
+    let cert = certs::self_signed(&certs::key_pair(node.runtime_pkcs8())?, node.now())?;
     let identity = Identity {
         chain: vec![cert],
-        pkcs8: node.runtime_pkcs8.to_vec(),
+        pkcs8: node.runtime_pkcs8().to_vec(),
     };
     Client::with_identity(vec![endpoint.to_owned()], pin, Some(identity)).map_err(internal)
 }

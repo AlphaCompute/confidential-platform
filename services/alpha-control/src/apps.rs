@@ -40,7 +40,7 @@ pub async fn put(
                 &caller,
                 org_id,
                 "app.create",
-                &app_id.to_string(),
+                &app_id,
                 json!({ "slug": slug }),
             )
             .await?;

@@ -1,9 +1,5 @@
-//! The broker's end of the inner channel: `POST /channel` answers a page's handshake with this
-//! Instance's leaf and compose, and every member route arrives as one request frame on such a
-//! channel and answers with one sealed line. The tenant's backend relays both and reads neither.
 //! A body that is not a frame, a frame for another route, a frame opened before and an unknown
-//! channel are refused in plaintext before anything runs; everything after the frame opens,
-//! refusals included, is sealed.
+//! channel are refused in plaintext before anything runs; everything after the frame opens is sealed.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -17,6 +13,7 @@ use axum::body::Bytes;
 use axum::extract::{FromRequest, Request, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
+use serde::de::DeserializeOwned;
 use serde_json::Value;
 use zeroize::Zeroizing;
 
@@ -95,7 +92,7 @@ pub async fn open(
     _: AuthedCorpus,
     body: Bytes,
 ) -> Result<Json<ServerHello>, Error> {
-    let hello: ClientHello = crate::connect::parse_body(&body)?;
+    let hello: ClientHello = crate::parse_body(&body)?;
     let (reply, channel) = state
         .responder
         .read()
@@ -112,7 +109,7 @@ pub async fn open(
 pub struct Sealed {
     channel: String,
     seq: u64,
-    pub plaintext: Zeroizing<Vec<u8>>,
+    plaintext: Zeroizing<Vec<u8>>,
 }
 
 impl FromRequest<Arc<AppState>> for Sealed {
@@ -145,6 +142,10 @@ impl Sealed {
             seq: frame.seq,
             plaintext,
         })
+    }
+
+    pub(crate) fn json<T: DeserializeOwned>(&self) -> Result<T, Error> {
+        crate::parse_body(&self.plaintext)
     }
 
     /// `result` as one end frame, a refusal in the same envelope as a plaintext one. The HTTP

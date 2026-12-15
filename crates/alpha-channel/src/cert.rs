@@ -17,9 +17,14 @@ use crate::{Error, from_unix_seconds, unix_seconds};
 /// The URI SAN every KMS node's leaf carries beside its Revision.
 pub const KMS_SAN: &str = "alphacompute://kms";
 
+fn parse(der: &[u8]) -> Result<X509Certificate<'_>, Error> {
+    X509Certificate::from_der(der)
+        .map(|(_, cert)| cert)
+        .map_err(|e| Error::Malformed(format!("certificate: {e}")))
+}
+
 pub fn uri_sans(cert: &[u8]) -> Result<Vec<String>, Error> {
-    let (_, cert) = X509Certificate::from_der(cert)
-        .map_err(|e| Error::Malformed(format!("certificate: {e}")))?;
+    let cert = parse(cert)?;
     Ok(cert
         .extensions()
         .iter()
@@ -36,8 +41,7 @@ pub fn uri_sans(cert: &[u8]) -> Result<Vec<String>, Error> {
 }
 
 pub fn spki_of(cert: &[u8]) -> Result<Vec<u8>, Error> {
-    let (_, cert) = X509Certificate::from_der(cert)
-        .map_err(|e| Error::Malformed(format!("certificate: {e}")))?;
+    let cert = parse(cert)?;
     Ok(cert.public_key().raw.to_vec())
 }
 
@@ -137,8 +141,7 @@ impl LeafAppraisal {
 pub fn leaf_appraisal(cert: &[u8]) -> Result<Option<LeafAppraisal>, Error> {
     use x509_parser::asn1_rs::Oid;
     let malformed = |m: String| Error::Malformed(format!("appraisal: {m}"));
-    let (_, cert) = X509Certificate::from_der(cert)
-        .map_err(|e| Error::Malformed(format!("certificate: {e}")))?;
+    let cert = parse(cert)?;
     let oid = |arcs: &[u64]| Oid::from(arcs).map_err(|e| malformed(format!("{e:?}")));
     let (current, first) = (oid(&APPRAISAL_OID)?, oid(&FIRST_APPRAISAL_OID)?);
     let Some(ext) = cert
@@ -176,8 +179,7 @@ pub fn pem_to_der(pem: &str) -> Result<Vec<u8>, Error> {
 }
 
 pub fn not_after(cert: &[u8]) -> Result<SystemTime, Error> {
-    let (_, cert) = X509Certificate::from_der(cert)
-        .map_err(|e| Error::Malformed(format!("certificate: {e}")))?;
+    let cert = parse(cert)?;
     from_unix_seconds(cert.validity().not_after.timestamp())
         .ok_or_else(|| Error::Malformed("certificate expires before 1970".into()))
 }

@@ -54,63 +54,42 @@ suppressions() {
 }
 
 run() {
-  local out=$1 ok=" $2 " rc=0
-  shift 2
+  local ok=" $1 " rc=0
+  shift
   command -v "$1" >/dev/null || { echo "$1 is not installed" >&2; exit 1; }
-  command "$@" >"$out" || rc=$?
+  command "$@" || rc=$?
   case $ok in *" $rc "*) ;; *) echo "$1 failed with exit code $rc" >&2; exit 1 ;; esac
 }
 
 deny() {
-  local out
-  out=$(mktemp)
   command -v cargo-deny >/dev/null || { echo "cargo-deny is not installed" >&2; exit 1; }
-  cargo deny --workspace --format json check 2>"$out" >/dev/null || true
-  jq -rs 'if any(.[]; .type == "summary") then .[]
+  { cargo deny --workspace --format json check 2>&1 >/dev/null || true; } |
+    jq -rs 'if any(.[]; .type == "summary") then .[]
       | select(.type == "diagnostic" and .fields.severity == "error") | .fields.code
-    else error("cargo-deny printed no summary") end' "$out" | count deny
-  rm -f "$out"
+    else error("cargo-deny printed no summary") end' | count deny
 }
 
 typos() {
-  local out
-  out=$(mktemp)
-  run "$out" "0 2" typos --format json
-  jq -r 'select(.type == "typo") | "typos"' "$out" | count typos typos
-  rm -f "$out"
+  run "0 2" typos --format json | jq -r 'select(.type == "typo") | "typos"' | count typos typos
 }
 
 actionlint() {
-  local out
-  out=$(mktemp)
-  run "$out" "0 1" actionlint -shellcheck= -pyflakes= -format '{{json .}}'
-  jq -r '(. // [])[].kind' "$out" | count actionlint
-  rm -f "$out"
+  run "0 1" actionlint -shellcheck= -pyflakes= -format '{{json .}}' |
+    jq -r '(. // [])[].kind' | count actionlint
 }
 
 zizmor() {
-  local out
-  out=$(mktemp)
-  run "$out" "0 10 11 12 13 14" zizmor --offline --format json .github
-  jq -rs '.[0][].ident' "$out" | count zizmor
-  rm -f "$out"
+  run "0 10 11 12 13 14" zizmor --offline --format json .github | jq -rs '.[0][].ident' | count zizmor
 }
 
 biome() {
-  local out
-  out=$(mktemp)
-  run "$out" "0 1" $biome lint --reporter=json
-  jq -rs '.[0] | if .summary == null then error("biome printed no summary") else .diagnostics[]
-    | (.category // "unknown") | sub("^lint/"; "") end' "$out" | count biome
-  rm -f "$out"
+  run "0 1" $biome lint --reporter=json |
+    jq -rs '.[0] | if .summary == null then error("biome printed no summary") else .diagnostics[]
+    | (.category // "unknown") | sub("^lint/"; "") end' | count biome
 }
 
 deslop_please() {
-  local out
-  out=$(mktemp)
-  run "$out" "0 1" deslop-please --json
-  jq -rs '.[0].diagnostics[].lint' "$out" | count deslop-please
-  rm -f "$out"
+  run "0 1" deslop-please --json | jq -rs '.[0].diagnostics[].lint' | count deslop-please
 }
 
 measure() {
@@ -146,13 +125,6 @@ esac
 current=$(mktemp)
 trap 'rm -f "$current"' EXIT
 measure >"$current"
-
-if [ ! -f "$baseline" ]; then
-  [ "$mode" = --update ] || { echo "$baseline is missing; run $0 --update" >&2; exit 1; }
-  cp "$current" "$baseline"
-  summary "$baseline"
-  exit 0
-fi
 
 diff=$(compare "$baseline" "$current")
 raised=$(grep '^raised' <<<"$diff" || true)

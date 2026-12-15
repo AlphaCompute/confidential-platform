@@ -1,7 +1,5 @@
-//! The member's routes: start a connect, finish it with the provider's code, list the
-//! connections, disconnect one. Each arrives sealed on a channel and carries a document signed by
-//! the member's key; the member is that key and nothing else. The connect bearer only admits the
-//! tenant's relay.
+//! The member is the key that signed the document and nothing else. The connect bearer only
+//! admits the tenant's relay.
 
 use std::sync::Arc;
 use std::time::SystemTime;
@@ -14,16 +12,11 @@ use axum::response::Response;
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use serde::Deserialize;
-use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::channel::Sealed;
 use crate::{AppState, AuthedCorpus, Error, oauth, store};
-
-pub(crate) fn parse_body<T: DeserializeOwned>(body: &[u8]) -> Result<T, Error> {
-    serde_json::from_slice(body).map_err(|e| Error::Malformed(format!("body: {e}")))
-}
 
 fn exchange_failed(reason: &'static str) -> Error {
     alpha_client::warn!("exchange_failed", reason = reason);
@@ -54,8 +47,8 @@ pub(crate) fn verify(
     })
 }
 
-fn verified(plaintext: &[u8]) -> Result<(Vec<u8>, MemberDocument), Error> {
-    let signed: SignedRequest = parse_body(plaintext)?;
+fn verified(sealed: &Sealed) -> Result<(Vec<u8>, MemberDocument), Error> {
+    let signed: SignedRequest = sealed.json()?;
     verify(
         context::CONNECTOR_REQUEST,
         &signed.document,
@@ -88,7 +81,7 @@ pub async fn start(
     sealed: Sealed,
 ) -> Response {
     let result = async {
-        let (member, document) = verified(&sealed.plaintext)?;
+        let (member, document) = verified(&sealed)?;
         let MemberDocument::Request(ConnectorRequest::Connect {
             provider: named, ..
         }) = &document
@@ -130,7 +123,7 @@ pub async fn finish(
     sealed: Sealed,
 ) -> Response {
     let result = async {
-        let (member, document) = verified(&sealed.plaintext)?;
+        let (member, document) = verified(&sealed)?;
         let MemberDocument::Request(ConnectorRequest::Finish {
             state: connect_state,
             code,
@@ -188,7 +181,7 @@ pub async fn finish(
 
 pub async fn list(State(state): State<Arc<AppState>>, _: AuthedCorpus, sealed: Sealed) -> Response {
     let result = async {
-        let (member, document) = verified(&sealed.plaintext)?;
+        let (member, document) = verified(&sealed)?;
         let MemberDocument::Request(ConnectorRequest::List { .. }) = &document else {
             return Err(wrong_op("list"));
         };
@@ -208,7 +201,7 @@ pub async fn disconnect(
     sealed: Sealed,
 ) -> Response {
     let result = async {
-        let (member, document) = verified(&sealed.plaintext)?;
+        let (member, document) = verified(&sealed)?;
         let MemberDocument::Request(ConnectorRequest::Disconnect { connection_id, .. }) = &document
         else {
             return Err(wrong_op("disconnect"));

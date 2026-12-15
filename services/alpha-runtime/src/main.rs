@@ -4,7 +4,7 @@ use std::time::SystemTime;
 
 use alpha_runtime::{
     Config, EXIT_REFUSED, Error, Exit, INIT_DATA_PATH, PROBE_PORT, RevisionText, Runtime,
-    SECRETS_DIR, SOCKET_PATH, TLS_PORT, gpu, inference, proxy,
+    SECRETS_DIR, SOCKET_PATH, TLS_PORT, gpu, inference, proxy, run,
 };
 use alpha_tsm::Substrate;
 use p256::ecdsa::SigningKey;
@@ -73,6 +73,8 @@ async fn run() -> Result<Exit, Error> {
         }
         Substrate::Dstack => None,
     };
+    let names_upstream = config.tls_upstream.is_some();
+    let endpoint_config = config.clone();
     let runtime = Runtime::new(
         config,
         &key,
@@ -82,11 +84,12 @@ async fn run() -> Result<Exit, Error> {
         revision,
     )?;
     // Without the probe nothing would report a retried refusal, and the exit code is the signal.
-    let attested =
-        match proxy::serve_probe(runtime.clone(), ([0, 0, 0, 0], PROBE_PORT).into()).await? {
-            Some(_) => runtime.attest_first().await?,
-            None => runtime.attest().await?,
-        };
+    let attested = if names_upstream {
+        proxy::serve_probe(runtime.clone(), ([0, 0, 0, 0], PROBE_PORT).into()).await?;
+        runtime.attest_first().await?
+    } else {
+        runtime.attest().await?
+    };
     alpha_client::info!(
         "attested",
         substrate = match substrate {
@@ -112,7 +115,12 @@ async fn run() -> Result<Exit, Error> {
         std::os::unix::fs::PermissionsExt::from_mode(0o666),
     )
     .map_err(socket)?;
-    let tls = proxy::Endpoint::bind(runtime.clone(), ([0, 0, 0, 0], TLS_PORT).into()).await?;
+    let tls = proxy::Endpoint::bind(
+        runtime.clone(),
+        &endpoint_config,
+        ([0, 0, 0, 0], TLS_PORT).into(),
+    )
+    .await?;
     let inference = inference::Forwarder::bind(runtime.clone(), inference::ADDR.into()).await?;
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
         .map_err(|e| Error::Socket(format!("SIGTERM handler: {e}")))?;
@@ -122,15 +130,15 @@ async fn run() -> Result<Exit, Error> {
             _ = tokio::signal::ctrl_c() => {}
         }
     };
-    let exit = runtime
-        .run(
-            listener,
-            PathBuf::from(SECRETS_DIR),
-            tls,
-            inference,
-            shutdown,
-        )
-        .await;
+    let exit = run::run(
+        runtime,
+        listener,
+        PathBuf::from(SECRETS_DIR),
+        tls,
+        inference,
+        shutdown,
+    )
+    .await;
     let _ = std::fs::remove_file(SOCKET_PATH);
     Ok(exit)
 }
