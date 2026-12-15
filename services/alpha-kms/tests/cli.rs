@@ -310,8 +310,7 @@ async fn deploy_register_only_registers_the_generated_compose() {
             spec.app_id,
             revision,
             body,
-            admin.0,
-            &admin.1,
+            (admin.0, &admin.1),
             None,
             None,
         )
