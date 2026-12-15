@@ -31,6 +31,11 @@ fn parse<T: serde::de::DeserializeOwned>(what: &str, text: &str) -> Result<T, Js
         .map_err(|e| js(Error::Malformed(format!("{what}: {e}"))))
 }
 
+fn uuid<T: std::str::FromStr>(what: &str, text: &str) -> Result<T, JsError> {
+    text.parse()
+        .map_err(|_| js(Error::Malformed(format!("{what} {text:?} is not a UUID"))))
+}
+
 fn to_json(value: &impl serde::Serialize) -> Result<String, JsError> {
     serde_json::to_string(value).map_err(|e| js(Error::Malformed(e.to_string())))
 }
@@ -124,9 +129,7 @@ pub fn revision_payload(
     kata_policy_json: &str,
     kms_ca_pem: &str,
 ) -> Result<String, JsError> {
-    let app_id: alpha_core::AppId = app_id
-        .parse()
-        .map_err(|_| js(Error::Malformed(format!("app_id {app_id:?} is not a UUID"))))?;
+    let app_id: alpha_core::AppId = uuid("app_id", app_id)?;
     let kata_policy: Option<alpha_core::KataPolicy> = parse("kata policy", kata_policy_json)?;
     to_json(
         &compose::revision_payload(app_id, revision, kata_policy.as_ref(), kms_ca_pem)
@@ -196,9 +199,7 @@ pub fn verify_catalog(
     use alpha_core::catalog::{self, CatalogFile};
     let file: CatalogFile = parse("catalog file", text)?;
     let key: alpha_core::CatalogKey = parse("catalog key", catalog_key_json)?;
-    let app_id: alpha_core::AppId = app_id
-        .parse()
-        .map_err(|_| js(Error::Malformed(format!("app_id {app_id:?} is not a UUID"))))?;
+    let app_id: alpha_core::AppId = uuid("app_id", app_id)?;
     let rendered = catalog::render(&file, &key, app_id, slug).map_err(catalog_error)?;
     to_json(&json!({
         "entry": file.entry,
@@ -312,9 +313,7 @@ impl KmsSecretSealer {
         let hello: handshake::ServerHello = parse("server hello", server_hello_json)?;
         let view: platform::PlatformView = parse("platform", platform_json)?;
         let payload: serde_json::Value = parse("payload", payload_json)?;
-        let org_id: OrgId = org_id
-            .parse()
-            .map_err(|_| js(Error::Malformed(format!("org_id {org_id:?} is not a UUID"))))?;
+        let org_id: OrgId = uuid("org_id", org_id)?;
         let now = at(now_ms)?;
         let inner = self
             .inner
