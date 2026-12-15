@@ -337,7 +337,7 @@ mod tests {
         policy: &Policy,
         now: SystemTime,
     ) -> Result<(), Reason> {
-        let quote = hex::decode(&report.intel_quote).unwrap();
+        let quote = hex::decode(&report.intel_quote).map_err(|_| Reason::Shape)?;
         check_report(report, &quote, spki, nonce, collateral, policy, now)
     }
 
