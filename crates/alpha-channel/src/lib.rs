@@ -111,6 +111,15 @@ fn p256_signature(text: &str) -> Option<p256::ecdsa::Signature> {
         .and_then(|b| p256::ecdsa::Signature::from_slice(&b).ok())
 }
 
+pub(crate) fn digest(
+    context: &str,
+    what: &str,
+    document: &serde_json::Value,
+) -> Result<[u8; 32], Error> {
+    alpha_core::signing_digest(context, document)
+        .map_err(|e| Error::Malformed(format!("{what}: {e}")))
+}
+
 fn random<const N: usize>() -> Result<[u8; N], Error> {
     let mut out = [0u8; N];
     getrandom::fill(&mut out).map_err(|_| Error::Rng)?;

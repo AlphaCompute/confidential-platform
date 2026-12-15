@@ -4,7 +4,7 @@
 
 use std::time::SystemTime;
 
-use alpha_core::{ComposeHash, context, jcs, signing_digest};
+use alpha_core::{ComposeHash, context, jcs};
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use chrono::DateTime;
@@ -16,7 +16,8 @@ use serde_json::{Map, Value, json};
 
 use crate::cert::{parse_kms_sans, pem_to_der, spki_of, uri_sans, verify_leaf};
 use crate::{
-    ECDSA_P256, Error, NamedSignature, from_unix_seconds, p256_signature, rfc3339, sha256_label,
+    ECDSA_P256, Error, NamedSignature, digest, from_unix_seconds, p256_signature, rfc3339,
+    sha256_label,
 };
 
 /// `{document, signature, certificate_chain}`; the chain is the node's leaf only, because every
@@ -70,8 +71,7 @@ pub fn issue(
         "response": response,
         "issued_at": rfc3339(issued_at)?,
     });
-    let digest = signing_digest(context::KMS_RECEIPT, &document)
-        .map_err(|e| Error::Malformed(format!("receipt document: {e}")))?;
+    let digest = digest(context::KMS_RECEIPT, "receipt document", &document)?;
     let signature: p256::ecdsa::Signature = key
         .try_sign(&digest)
         .map_err(|_| Error::Malformed("signing failed".into()))?;
@@ -125,8 +125,7 @@ pub fn verify(
         .map_err(|_| refuse("the leaf key is not P-256"))?;
     let signature = p256_signature(&receipt.signature.signature)
         .ok_or_else(|| refuse("signature is not base64url r‖s"))?;
-    let digest = signing_digest(context::KMS_RECEIPT, &receipt.document)
-        .map_err(|e| Error::Malformed(format!("receipt document: {e}")))?;
+    let digest = digest(context::KMS_RECEIPT, "receipt document", &receipt.document)?;
     key.verify(&digest, &signature)
         .map_err(|_| refuse("the receipt does not verify under the leaf key"))?;
 

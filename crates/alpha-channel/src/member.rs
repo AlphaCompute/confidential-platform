@@ -10,7 +10,7 @@
 
 use std::time::SystemTime;
 
-use alpha_core::{context, signing_digest};
+use alpha_core::context;
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use chrono::DateTime;
@@ -22,7 +22,9 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::{ECDSA_P256, Error, NamedSignature, p256_signature, random, rfc3339, unix_seconds};
+use crate::{
+    ECDSA_P256, Error, NamedSignature, digest, p256_signature, random, rfc3339, unix_seconds,
+};
 
 /// How far a request's `issued_at` may be from the verifier's clock, either way.
 const FRESHNESS_SECONDS: i64 = 60;
@@ -198,8 +200,7 @@ pub fn verify_request(
     let key = verifying_key(&spki)?;
     let signature = p256_signature(&signature.signature)
         .ok_or_else(|| invalid("signature is not base64url r‖s"))?;
-    let digest = signing_digest(context, document)
-        .map_err(|e| Error::Malformed(format!("document: {e}")))?;
+    let digest = digest(context, "document", document)?;
     check(&key, &digest, &signature)?;
     let parsed = match context {
         context::CONNECTOR_REQUEST => {
@@ -325,7 +326,6 @@ pub fn signable(
         .ok()
         .and_then(|b| String::from_utf8(b).ok())
         .ok_or_else(|| Error::Malformed("the document does not canonicalize".into()))?;
-    let digest = signing_digest(context, &document)
-        .map_err(|e| Error::Malformed(format!("document: {e}")))?;
+    let digest = digest(context, "document", &document)?;
     Ok((text, digest))
 }

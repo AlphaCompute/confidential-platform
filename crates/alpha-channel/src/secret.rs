@@ -6,15 +6,15 @@
 //! stores the value only when the key that signed the put belongs to that organization. The path
 //! in the frame's AAD binds the value to its name.
 
-use alpha_core::{OrgId, context, signing_digest};
+use alpha_core::{OrgId, context};
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use zeroize::Zeroizing;
 
-use crate::Error;
 use crate::frame::{Channel, RequestFrame, open_detached};
+use crate::{Error, digest};
 
 /// `{ "ticket": "<base64url>", "frame": RequestFrame }`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -26,10 +26,6 @@ pub struct Sealed {
 
 fn path(name: &str) -> String {
     format!("/v1/secrets/{name}")
-}
-
-fn digest(payload: &Value) -> Result<[u8; 32], Error> {
-    signing_digest(context::SECRET, payload).map_err(|e| Error::Malformed(format!("payload: {e}")))
 }
 
 /// Seals `digest(payload) ‖ org_id ‖ value` for `PUT /v1/secrets/<payload.name>`, signed by a key
@@ -46,7 +42,7 @@ pub fn seal(
         .and_then(Value::as_str)
         .filter(|name| alpha_core::is_secret_name(name))
         .ok_or_else(|| Error::Malformed("the payload's name is not a secret name".into()))?;
-    let digest = digest(payload)?;
+    let digest = digest(context::SECRET, "payload", payload)?;
     let plaintext = Zeroizing::new([&digest[..], org_id.as_bytes(), value].concat());
     let frame = channel.seal_request("PUT", &path(name), &plaintext)?;
     Ok(Sealed { ticket, frame })
@@ -72,7 +68,7 @@ pub fn open(
     let short =
         || Error::Malformed("the sealed value is shorter than its digest and organization".into());
     let (prefix, rest) = plaintext.split_first_chunk::<32>().ok_or_else(short)?;
-    if *prefix != digest(payload)? {
+    if *prefix != digest(context::SECRET, "payload", payload)? {
         return Err(Error::Malformed(
             "the value was sealed for another document".into(),
         ));
