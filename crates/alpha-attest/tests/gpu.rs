@@ -6,6 +6,8 @@
     clippy::arithmetic_side_effects
 )]
 
+mod common;
+
 use std::fs;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -193,9 +195,7 @@ fn altered_gpu_evidence_is_refused() {
 fn gpu_pod() -> ([u8; 64], KataReference) {
     let doc: PlatformDocument = serde_json::from_slice(&kata("platform-document.json")).unwrap();
     let collateral = serde_json::from_slice(&kata("collateral.json")).unwrap();
-    let captured_at = String::from_utf8(kata("captured_at.txt")).unwrap();
-    let captured_at = chrono::DateTime::parse_from_rfc3339(captured_at.trim()).unwrap();
-    let at = UNIX_EPOCH + Duration::from_secs(captured_at.timestamp() as u64);
+    let at = common::captured_at(&kata("captured_at.txt"));
     let quote = verify_quote(&kata("g1b-gpu.quote.bin"), &collateral, &doc.policy, at).unwrap();
     let class = doc
         .kata_reference_values

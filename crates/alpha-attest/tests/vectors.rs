@@ -6,9 +6,11 @@
     clippy::arithmetic_side_effects
 )]
 
+mod common;
+
 use std::fs;
 use std::path::PathBuf;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime};
 
 use alpha_attest::{Appraised, Collateral, EVIDENCE_FORMAT, Evidence, PlatformDocument, appraise};
 use serde_json::{Value, json};
@@ -69,11 +71,7 @@ impl Case {
     }
 
     fn now(&self) -> SystemTime {
-        let text = String::from_utf8(self.file("captured_at.txt")).unwrap();
-        let secs = chrono::DateTime::parse_from_rfc3339(text.trim())
-            .unwrap()
-            .timestamp();
-        UNIX_EPOCH + Duration::from_secs(secs as u64)
+        common::captured_at(&self.file("captured_at.txt"))
     }
 
     fn run(&self) -> Result<Appraised, alpha_attest::AppraisalError> {
