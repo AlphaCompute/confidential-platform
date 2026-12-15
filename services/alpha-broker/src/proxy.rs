@@ -432,7 +432,7 @@ async fn access_token(
     }
     let key = state.secrets.read().connectors_key.clone();
     let (client_id, client_secret) = state.client(provider)?;
-    let refresh_token = store::open(&key, &aad, &sealed)
+    let refresh_token = alpha_crypto::aead_open(&key, &aad, &sealed)
         .ok_or_else(|| Error::internal("a stored refresh token does not open"))?;
     let refresh_token = std::str::from_utf8(&refresh_token)
         .map_err(|_| Error::internal("a stored refresh token is not utf8"))?;
@@ -459,7 +459,7 @@ async fn access_token(
         }
     };
     if let Some(rotated) = &refreshed.refresh_token {
-        let sealed = store::seal(&key, &aad, rotated.as_bytes())?;
+        let sealed = alpha_crypto::aead_seal(&key, &aad, rotated.as_bytes())?;
         store::replace_refresh_token(&mut tx, id, &sealed).await?;
     }
     let until = refreshed

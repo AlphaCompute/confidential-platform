@@ -24,7 +24,9 @@ use crate::audit::Audit;
 use crate::body::Body;
 use crate::error::ApiError;
 use crate::keys::{self, Chain, SignatureObject};
-use crate::{Intermediates, Node, rfc3339};
+use alpha_client::log::rfc3339;
+
+use crate::{Intermediates, Node};
 
 /// A `revisions` row with what the checks need; exactly one of `compose` and `init_data` is set.
 pub struct RevisionRow {
@@ -347,7 +349,7 @@ fn revision_json(
         "compose_hash": hash,
         "app_id": app_id,
         "org_id": org_id,
-        "created_at": rfc3339(created_at),
+        "created_at": rfc3339(created_at.into()),
     })
 }
 
@@ -398,7 +400,7 @@ pub async fn revoke_revision(
             }
         };
         tx.commit().await?;
-        Ok(json!({ "compose_hash": p.compose_hash, "revoked_at": rfc3339(revoked_at) }))
+        Ok(json!({ "compose_hash": p.compose_hash, "revoked_at": rfc3339(revoked_at.into()) }))
     })
 }
 
@@ -521,7 +523,8 @@ pub async fn put_secret(
             None => SecretId::mint().into(),
         };
         let org_key = keys::org_key(&keys.tenant_kek_root, org_id.into(), &chain.anchor_spki)?;
-        let ciphertext = keys::aead_seal(&org_key, &keys::secret_aad(id, &body.payload)?, &value)?;
+        let ciphertext =
+            alpha_crypto::aead_seal(&org_key, &keys::secret_aad(id, &body.payload)?, &value)?;
         sqlx::query!(
             "insert into secrets (id, org_id, name, app_ids, ciphertext, content_sha256, document, signed_by_key, signature, issued_at)
              values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
@@ -551,7 +554,7 @@ pub async fn put_secret(
         tx.commit().await?;
         Ok(json!({
             "id": id, "name": name, "org_id": org_id, "app_ids": app_ids,
-            "content_sha256": p.content_sha256, "issued_at": rfc3339(at),
+            "content_sha256": p.content_sha256, "issued_at": rfc3339(at.into()),
         }))
     })
 }
@@ -624,7 +627,7 @@ pub async fn delete_secret(
             }
         };
         tx.commit().await?;
-        Ok(json!({ "name": name, "deleted_at": rfc3339(deleted_at) }))
+        Ok(json!({ "name": name, "deleted_at": rfc3339(deleted_at.into()) }))
     })
 }
 
@@ -721,7 +724,7 @@ async fn register_endorsed_key(
     tx.commit().await?;
     Ok(json!({
         "id": id, "principal_id": p.principal_id, "org_id": chain.key.org_id,
-        "created_at": rfc3339(created_at),
+        "created_at": rfc3339(created_at.into()),
     }))
 }
 
@@ -813,7 +816,7 @@ fn root_key_json(
         "principal_id": principal_id,
         "org_id": org_id,
         "public_key": BASE64_URL_SAFE_NO_PAD.encode(spki),
-        "created_at": rfc3339(created_at),
+        "created_at": rfc3339(created_at.into()),
     })
 }
 
@@ -872,7 +875,9 @@ pub async fn revoke_key(
             }
         };
         tx.commit().await?;
-        Ok(json!({ "key_id": target.id, "revoked_at": rfc3339(revoked_at), "reason": reason }))
+        Ok(
+            json!({ "key_id": target.id, "revoked_at": rfc3339(revoked_at.into()), "reason": reason }),
+        )
     })
 }
 

@@ -6,14 +6,13 @@ use std::path::Path;
 
 use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::{Aes256Gcm, Nonce};
+use alpha_crypto::random;
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use ed25519_dalek::SigningKey;
 use ed25519_dalek::pkcs8::EncodePublicKey;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
-
-use crate::random;
 
 pub const FORMAT: &str = "alphacompute-key/1";
 
@@ -115,16 +114,16 @@ fn derive(passphrase: &[u8], kdf: &Kdf) -> Result<Zeroizing<[u8; 32]>, String> {
 }
 
 pub fn generate(algorithm: Algorithm, path: &Path, passphrase: &[u8]) -> Result<Key, String> {
-    let seed = Zeroizing::new(random::<32>()?);
+    let seed = Zeroizing::new(random::<32>().map_err(|e| e.to_string())?);
     let kdf = Kdf {
         name: "scrypt".into(),
         log_n: 15,
         r: 8,
         p: 1,
-        salt: BASE64_URL_SAFE_NO_PAD.encode(random::<16>()?),
+        salt: BASE64_URL_SAFE_NO_PAD.encode(random::<16>().map_err(|e| e.to_string())?),
     };
     let key = derive(passphrase, &kdf)?;
-    let nonce = random::<12>()?;
+    let nonce = random::<12>().map_err(|e| e.to_string())?;
     let ciphertext = Aes256Gcm::new((&*key).into())
         .encrypt(
             &Nonce::from(nonce),

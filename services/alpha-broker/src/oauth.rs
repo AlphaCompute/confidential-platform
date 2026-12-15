@@ -384,7 +384,7 @@ pub fn challenge(verifier: &str) -> String {
 /// A verifier of 32 random bytes, base64url without padding (43 characters), and its S256
 /// challenge.
 pub fn pkce() -> Result<(Zeroizing<String>, String), Error> {
-    let verifier = Zeroizing::new(BASE64_URL_SAFE_NO_PAD.encode(crate::random::<32>()?));
+    let verifier = Zeroizing::new(BASE64_URL_SAFE_NO_PAD.encode(alpha_crypto::random::<32>()?));
     let challenge = challenge(&verifier);
     Ok((verifier, challenge))
 }

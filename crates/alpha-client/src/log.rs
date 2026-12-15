@@ -75,7 +75,8 @@ fn utc(t: SystemTime) -> chrono::DateTime<chrono::Utc> {
         .unwrap_or_default()
 }
 
-fn rfc3339(t: SystemTime) -> String {
+#[must_use]
+pub fn rfc3339(t: SystemTime) -> String {
     utc(t).to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
 }
 

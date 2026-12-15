@@ -14,6 +14,8 @@
 
 use std::fmt;
 
+use aes_gcm::aead::{Aead, KeyInit, Payload};
+use aes_gcm::{Aes256Gcm, Nonce};
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use hpke::aead::AesGcm256;
@@ -128,6 +130,8 @@ pub enum Error {
     Open,
     #[error("the system RNG failed")]
     Rng,
+    #[error("AES-256-GCM encryption failed")]
+    Aead,
     #[error("not an X-Wing seed")]
     Seed,
     #[error("aad does not canonicalize: {0}")]
@@ -136,8 +140,46 @@ pub enum Error {
     Seal(hpke::HpkeError),
 }
 
+/// `N` bytes from the system RNG.
+///
+/// # Errors
+/// [`Error::Rng`] when the system RNG fails.
+pub fn random<const N: usize>() -> Result<[u8; N], Error> {
+    let mut out = [0u8; N];
+    getrandom::fill(&mut out).map_err(|_| Error::Rng)?;
+    Ok(out)
+}
+
+/// `nonce(12) ‖ AES-256-GCM(key, plaintext, aad)`.
+///
+/// # Errors
+/// [`Error::Rng`] when the nonce cannot be drawn, [`Error::Aead`] when encryption fails.
+pub fn aead_seal(key: &[u8; 32], aad: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, Error> {
+    let nonce = random::<12>()?;
+    let ct = Aes256Gcm::new(key.into())
+        .encrypt(
+            &Nonce::from(nonce),
+            Payload {
+                msg: plaintext,
+                aad,
+            },
+        )
+        .map_err(|_| Error::Aead)?;
+    Ok([nonce.as_slice(), &ct].concat())
+}
+
+/// The plaintext of an [`aead_seal`] blob, or `None` when it does not open under `key` and `aad`.
+#[must_use]
+pub fn aead_open(key: &[u8; 32], aad: &[u8], blob: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
+    let (nonce, ct) = blob.split_at_checked(12)?;
+    Aes256Gcm::new(key.into())
+        .decrypt(&Nonce::try_from(nonce).ok()?, Payload { msg: ct, aad })
+        .ok()
+        .map(Zeroizing::new)
+}
+
 /// The aad binds a body to the node whose evidence carried the X-Wing key.
-pub fn aad(kms_node_spki_sha256: &[u8; 32]) -> Result<Vec<u8>, Error> {
+fn aad(kms_node_spki_sha256: &[u8; 32]) -> Result<Vec<u8>, Error> {
     Ok(alpha_core::jcs(&json!({
         "kms_node_spki_sha256": format!("sha256:{}", hex::encode(kms_node_spki_sha256)),
     }))?)
@@ -197,6 +239,17 @@ pub fn open(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn aead_binds_key_aad_and_length_with_a_fresh_nonce() {
+        let key = [9u8; 32];
+        let blob = aead_seal(&key, b"aad", b"value").unwrap();
+        assert_eq!(aead_open(&key, b"aad", &blob).unwrap().as_slice(), b"value");
+        assert!(aead_open(&[0; 32], b"aad", &blob).is_none());
+        assert!(aead_open(&key, b"other", &blob).is_none());
+        assert!(aead_open(&key, b"aad", &blob[..11]).is_none());
+        assert_ne!(blob, aead_seal(&key, b"aad", b"value").unwrap());
+    }
 
     #[test]
     fn round_trip_and_binding() {

@@ -62,7 +62,7 @@ async fn run() -> Result<(), &'static str> {
         config,
         Arc::new(SystemTime::now),
         CollateralSource::Pccs(alpha_kms::env("ALPHACOMPUTE_PCCS_URL").map_err(|_| "config")?),
-        alpha_kms::random().map_err(|_| "random")?,
+        alpha_crypto::random().map_err(|_| "random")?,
         revision,
         release_keys,
     )

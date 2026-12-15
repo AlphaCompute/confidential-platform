@@ -284,7 +284,7 @@ impl Kata {
     pub fn genpolicy(&self, pod: &Pod) -> Result<String, String> {
         let dir = std::env::temp_dir().join(format!(
             "alpha-coco-{}",
-            hex::encode(crate::random::<16>()?)
+            hex::encode(alpha_crypto::random::<16>().map_err(|e| e.to_string())?)
         ));
         fs::DirBuilder::new()
             .mode(0o700)
@@ -823,7 +823,7 @@ mod tests {
     fn refuses_a_genpolicy_that_is_not_the_release_build() {
         let dir = std::env::temp_dir().join(format!(
             "alpha-coco-test-{}",
-            hex::encode(crate::random::<8>().unwrap())
+            hex::encode(alpha_crypto::random::<8>().unwrap())
         ));
         fs::create_dir_all(dir.join("bin")).unwrap();
         fs::write(dir.join("bin/genpolicy"), b"#!/bin/sh\n").unwrap();

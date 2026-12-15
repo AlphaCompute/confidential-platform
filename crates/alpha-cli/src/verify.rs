@@ -7,12 +7,13 @@ use std::time::SystemTime;
 use alpha_attest::PlatformDocument;
 use alpha_channel::binding::{self, SignedBinding};
 use alpha_channel::cert;
+use alpha_client::log::rfc3339;
 use alpha_client::tls::{self, InstanceSans};
 use alpha_client::{Client, Pin, system_time_provider};
 use alpha_core::{AppId, InitData, Openings};
 use serde_json::{Value, json};
 
-use crate::{node, rfc3339};
+use crate::node;
 
 /// The leaf `url` presents must chain to the document's KMS CA, be valid now and belong to
 /// `app`; with `init_data`, that file must be the leaf's Revision and pass the document's

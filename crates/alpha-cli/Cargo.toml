@@ -23,11 +23,9 @@ alpha-client = { path = "../alpha-client" }
 alpha-core = { path = "../alpha-core" }
 alpha-crypto = { path = "../alpha-crypto" }
 base64 = "0.23"
-chrono = { version = "0.4", default-features = false, features = ["std"] }
 clap = { version = "4", features = ["derive", "env"] }
 ed25519-dalek = { version = "3", features = ["pkcs8", "alloc"] }
 flate2 = "1"
-getrandom = "0.4"
 hex = "0.4"
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "json"] }
 rpassword = "7"
@@ -43,6 +41,7 @@ zeroize = "1"
 [dev-dependencies]
 alpha-channel = { path = "../alpha-channel", features = ["dev"] }
 axum = { version = "0.8", default-features = false }
+chrono = { version = "0.4", default-features = false, features = ["std"] }
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem", "x509-parser"] }
 # The engine and features the Kata 4.0.0 agent evaluates its policy with (src/agent/policy).
 regorus = { git = "https://github.com/microsoft/regorus", rev = "898643129e3652efd43e596f978d99f85e770235", default-features = false, features = ["arc", "base64", "base64url", "regex", "std"] }

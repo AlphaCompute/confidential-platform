@@ -884,7 +884,7 @@ fn registration(
     principal: &Value,
     signer: Option<(&str, &SigningKey)>,
 ) -> Value {
-    let issued_at = alpha_kms::rfc3339(SystemTime::now());
+    let issued_at = alpha_client::log::rfc3339(SystemTime::now());
     let signed = match signer {
         None => alpha_client::sign_self(
             alpha_core::context::ORG_ROOT_KEY,
@@ -1187,7 +1187,7 @@ async fn an_approval_registers_its_revision_only_with_a_passkey_of_the_organizat
         .await;
     let relay = |op: &str| format!("/v1/tickets/{ticket}/kms/{op}");
     let code = |reply: &Value| reply["error"]["code"].clone();
-    let now = || alpha_kms::rfc3339(SystemTime::now());
+    let now = || alpha_client::log::rfc3339(SystemTime::now());
 
     let value = [&[0u8; 32][..], b"s3cret"].concat();
     let secret = |key: &SigningKey, key_id: &str| {
@@ -1537,7 +1537,7 @@ async fn an_approval_revokes_its_predecessor_at_the_kms_once_the_replacement_is_
             "",
             sign(
                 alpha_core::context::CONTROL,
-                json!({ "compose_hash": previous, "issued_at": alpha_kms::rfc3339(SystemTime::now()) }),
+                json!({ "compose_hash": previous, "issued_at": alpha_client::log::rfc3339(SystemTime::now()) }),
             ),
         )
         .await;

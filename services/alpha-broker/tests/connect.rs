@@ -8,7 +8,6 @@
 
 mod common;
 
-use alpha_broker::store;
 use axum::http::StatusCode;
 use common::*;
 use serde_json::json;
@@ -48,12 +47,12 @@ async fn a_member_connects_google_over_the_sealed_channel() {
     let token = consent.refresh_token.as_bytes();
     assert!(!blob.windows(token.len()).any(|w| w == token));
     assert_eq!(
-        store::open(&KEY, &aad(id, "google"), &blob)
+        alpha_crypto::aead_open(&KEY, &aad(id, "google"), &blob)
             .unwrap()
             .as_slice(),
         token
     );
-    assert!(store::open(&KEY, &aad(uuid::Uuid::now_v7(), "google"), &blob).is_none());
+    assert!(alpha_crypto::aead_open(&KEY, &aad(uuid::Uuid::now_v7(), "google"), &blob).is_none());
 
     assert_eq!(count(&h, "pending_connects").await, 0);
 }
@@ -402,7 +401,7 @@ async fn reconnecting_a_dead_account_keeps_its_id_and_seals_the_new_token() {
     assert_eq!(listed.body["connections"].as_array().unwrap().len(), 1);
     let blob = h.stored_token(id).await.unwrap();
     assert_eq!(
-        store::open(&KEY, &aad(id, "google"), &blob)
+        alpha_crypto::aead_open(&KEY, &aad(id, "google"), &blob)
             .unwrap()
             .as_slice(),
         consent.refresh_token.as_bytes()

@@ -163,6 +163,12 @@ impl Error {
     }
 }
 
+impl From<alpha_crypto::Error> for Error {
+    fn from(e: alpha_crypto::Error) -> Self {
+        Error::internal(e.to_string())
+    }
+}
+
 impl From<sqlx::Error> for Error {
     fn from(e: sqlx::Error) -> Self {
         Error::internal(format!("database: {e}"))
@@ -224,12 +230,6 @@ impl IntoResponse for Error {
 
 pub(crate) fn parse_body<T: DeserializeOwned>(body: &[u8]) -> Result<T, Error> {
     serde_json::from_slice(body).map_err(|e| Error::Malformed(format!("body: {e}")))
-}
-
-pub fn random<const N: usize>() -> Result<[u8; N], Error> {
-    let mut out = [0u8; N];
-    getrandom::fill(&mut out).map_err(|e| Error::internal(format!("rng: {e}")))?;
-    Ok(out)
 }
 
 fn bearer(parts: &Parts, expected: &[u8]) -> Result<(), Error> {

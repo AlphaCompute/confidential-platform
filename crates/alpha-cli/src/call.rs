@@ -2,8 +2,10 @@
 
 use std::time::SystemTime;
 
+use alpha_client::log::rfc3339;
 use alpha_client::{Client, PutSecretBody, sign, sign_self};
 use alpha_core::{ComposeHash, KeyId, OrgId, PrincipalId, SECRET_SALT_LEN, context};
+use alpha_crypto::random;
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use ed25519_dalek::SigningKey;
@@ -13,8 +15,6 @@ use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
 use alpha_channel::sha256_label;
-
-use crate::{random, rfc3339};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub enum Route {
@@ -66,7 +66,15 @@ pub async fn run(
             if object.contains_key("content_sha256") {
                 return Err("content_sha256 is computed from --value".into());
             }
-            let salted = Zeroizing::new([random::<SECRET_SALT_LEN>()?.as_slice(), value].concat());
+            let salted = Zeroizing::new(
+                [
+                    random::<SECRET_SALT_LEN>()
+                        .map_err(|e| e.to_string())?
+                        .as_slice(),
+                    value,
+                ]
+                .concat(),
+            );
             object.insert("content_sha256".into(), json!(sha256_label(&salted)));
             Some(salted)
         }

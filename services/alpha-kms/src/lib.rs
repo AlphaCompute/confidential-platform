@@ -146,8 +146,10 @@ impl Node {
         compose_hash: ComposeHash,
         release_keys: alpha_client::platform::ReleaseKeys,
     ) -> Result<Arc<Self>, String> {
-        let runtime_key = SigningKey::from_bytes((&random::<32>().map_err(|e| e.message)?).into())
-            .map_err(|e| format!("runtime key: {e}"))?;
+        let runtime_key = SigningKey::from_bytes(
+            (&alpha_crypto::random::<32>().map_err(|e| e.to_string())?).into(),
+        )
+        .map_err(|e| format!("runtime key: {e}"))?;
         let runtime_spki = runtime_key
             .verifying_key()
             .to_public_key_der()
@@ -414,19 +416,9 @@ async fn ready(State(node): State<Arc<Node>>) -> Response {
     axum::Json(serde_json::json!({ "sealed": false })).into_response()
 }
 
-pub fn random<const N: usize>() -> Result<[u8; N], ApiError> {
-    let mut out = [0u8; N];
-    getrandom::fill(&mut out).map_err(|e| ApiError::internal(format!("rng: {e}")))?;
-    Ok(out)
-}
-
 pub fn later(now: SystemTime, by: std::time::Duration) -> Result<SystemTime, ApiError> {
     now.checked_add(by)
         .ok_or_else(|| ApiError::internal("time overflows the clock"))
-}
-
-pub fn rfc3339(t: impl Into<chrono::DateTime<chrono::Utc>>) -> String {
-    t.into().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
 }
 
 pub async fn migrate(pool: &PgPool) -> Result<(), sqlx::migrate::MigrateError> {

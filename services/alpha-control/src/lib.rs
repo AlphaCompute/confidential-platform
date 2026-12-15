@@ -120,6 +120,12 @@ pub enum Error {
     Internal(String),
 }
 
+impl From<alpha_crypto::Error> for Error {
+    fn from(e: alpha_crypto::Error) -> Self {
+        Error::internal(e.to_string())
+    }
+}
+
 impl Error {
     pub fn internal(message: impl Into<String>) -> Self {
         Error::Internal(message.into())
@@ -186,20 +192,9 @@ impl IntoResponse for Error {
 
 pub const SCOPES: [&str; 5] = ["apps:read", "apps:write", "deploy", "org:admin", "onboard"];
 
-fn fill(bytes: &mut [u8]) -> Result<(), Error> {
-    getrandom::fill(bytes).map_err(|e| Error::internal(format!("rng: {e}")))
-}
-
-fn random<const N: usize>() -> Result<[u8; N], Error> {
-    let mut bytes = [0u8; N];
-    fill(&mut bytes)?;
-    Ok(bytes)
-}
-
 /// A new operational API key `alpha_<base32>` and the SHA-256 its row keeps.
 pub fn mint_token() -> Result<(String, [u8; 32]), Error> {
-    let mut secret = Zeroizing::new([0u8; 32]);
-    fill(secret.as_mut_slice())?;
+    let secret = Zeroizing::new(alpha_crypto::random::<32>()?);
     let token = format!(
         "alpha_{}",
         data_encoding::BASE32_NOPAD

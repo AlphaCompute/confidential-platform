@@ -373,9 +373,9 @@ async fn resource_inner(
     seal(
         &tee,
         &released.value,
-        &crate::random()?,
-        &Zeroizing::new(crate::random()?),
-        &crate::random()?,
+        &alpha_crypto::random()?,
+        &Zeroizing::new(alpha_crypto::random()?),
+        &alpha_crypto::random()?,
     )
 }
 

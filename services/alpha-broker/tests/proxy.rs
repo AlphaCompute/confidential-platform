@@ -292,7 +292,7 @@ async fn a_rotated_refresh_token_is_sealed_and_stored() {
     let live = h.fake.with(|f| f.refresh.clone());
     assert!(!live.contains(&consent.refresh_token));
     let blob = h.stored_token(id).await.unwrap();
-    let stored = alpha_broker::store::open(&KEY, &aad(id, "google"), &blob).unwrap();
+    let stored = alpha_crypto::aead_open(&KEY, &aad(id, "google"), &blob).unwrap();
     assert_eq!(live, [String::from_utf8(stored.to_vec()).unwrap()]);
 }
 
@@ -362,7 +362,7 @@ async fn two_calls_on_an_expired_token_share_one_refresh() {
 
     let live = h.fake.with(|f| f.refresh.clone());
     let blob = h.stored_token(id).await.unwrap();
-    let stored = alpha_broker::store::open(&KEY, &aad(id, "google"), &blob).unwrap();
+    let stored = alpha_crypto::aead_open(&KEY, &aad(id, "google"), &blob).unwrap();
     assert_eq!(live, [String::from_utf8(stored.to_vec()).unwrap()]);
 }
 

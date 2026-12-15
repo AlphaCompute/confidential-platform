@@ -12,8 +12,9 @@
 mod common;
 
 use alpha_attest::KATA_EVIDENCE_FORMAT;
+use alpha_client::log::rfc3339;
 use alpha_core::{AppId, ComposeHash, InitData, KeyId, compose_hash, context};
-use alpha_kms::{certs, platform, rfc3339};
+use alpha_kms::{certs, platform};
 use common::*;
 use ed25519_dalek::SigningKey;
 use reqwest::StatusCode;

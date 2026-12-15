@@ -26,7 +26,7 @@ const KMS_DNS_NAMES: [&str; 2] = ["kms.alpha-kms.svc", "kms.alpha-kms.svc.cluste
 use alpha_client::tls::KMS_SAN;
 
 fn serial() -> Result<rcgen::SerialNumber, ApiError> {
-    let mut bytes = crate::random::<16>()?;
+    let mut bytes = alpha_crypto::random::<16>()?;
     if let Some(first) = bytes.first_mut() {
         *first &= 0x7f;
     }

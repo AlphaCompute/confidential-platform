@@ -746,7 +746,7 @@ async fn run(cli: Cli) -> Result<Value, Exit> {
                 .build()
                 .map_err(|e| format!("http client: {e}"))?;
             for signer in &signers {
-                let nonce = alpha_cli::random()?;
+                let nonce = alpha_crypto::random().map_err(|e| e.to_string())?;
                 let request = signer.request(&nonce).map_err(|e| e.to_string())?;
                 let answer =
                     alpha_client::fetch_ocsp(&http, alpha_client::NVIDIA_OCSP_URL, request)

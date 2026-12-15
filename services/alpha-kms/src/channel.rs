@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use alpha_channel::handshake::{ClientHello, Responder, ServerHello};
+use alpha_crypto::{aead_open, aead_seal, random};
 use axum::Json;
 use axum::extract::State;
 use base64::Engine;
@@ -13,8 +14,8 @@ use zeroize::Zeroizing;
 
 use crate::body::Body;
 use crate::error::ApiError;
-use crate::keys::{aead_open, aead_seal, hkdf};
-use crate::{Node, certs, later, random};
+use crate::keys::hkdf;
+use crate::{Node, certs, later};
 
 pub const TICKET_TTL: Duration = Duration::from_secs(600);
 

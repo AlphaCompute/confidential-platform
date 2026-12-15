@@ -30,7 +30,9 @@ use crate::body::Body;
 use crate::control::{RevisionRow, SecretPayload, load_revision};
 use crate::error::ApiError;
 use crate::keys::{self, SignatureObject};
-use crate::{Node, certs, rfc3339};
+use alpha_client::log::rfc3339;
+
+use crate::{Node, certs};
 
 pub const NONCE_MAX_AGE: Duration = Duration::from_secs(300);
 
@@ -223,7 +225,7 @@ async fn check_gpu_revocation(
 ) -> Result<(), ApiError> {
     let mut fetches = tokio::task::JoinSet::new();
     for query in alpha_attest::device_ocsp_queries(gpus)? {
-        let nonce = crate::random()?;
+        let nonce = alpha_crypto::random()?;
         let request = query.request(&nonce)?;
         let http = node.ocsp_http.clone();
         fetches.spawn(async move {
@@ -346,7 +348,7 @@ pub async fn get_secret(
             json!({
                 "value": BASE64_URL_SAFE_NO_PAD.encode(&*r.value),
                 "content_sha256": r.content_sha256,
-                "issued_at": rfc3339(r.issued_at),
+                "issued_at": rfc3339(r.issued_at.into()),
             })
         });
     let (outcome, details) = audit::outcome_of(&result);
@@ -460,7 +462,7 @@ pub async fn release_secret(
     }
     let org_key = keys::org_key(tenant_kek_root, org_id, &chain.anchor_spki)?;
     let aad = keys::secret_aad(secret.id, &secret.document)?;
-    let value = keys::aead_open(&org_key, &aad, &secret.ciphertext)
+    let value = alpha_crypto::aead_open(&org_key, &aad, &secret.ciphertext)
         .ok_or_else(|| ApiError::internal("secret does not decrypt under org_key"))?;
     if Sha256::digest(&*value).as_slice() != secret.content_sha256 {
         return Err(ApiError::signature_invalid(

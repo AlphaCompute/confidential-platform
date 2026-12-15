@@ -14,9 +14,10 @@ use std::fs;
 use std::time::Duration;
 
 use alpha_channel::receipt;
+use alpha_client::log::rfc3339;
 use alpha_core::{AppId, KeyId, OrgId, PrincipalId, context};
 use alpha_crypto::{INFO_NODE_BOOTSTRAP, INFO_UNSEAL_SHARE};
-use alpha_kms::{certs, instance, platform, rfc3339};
+use alpha_kms::{certs, instance, platform};
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use common::*;
@@ -241,12 +242,12 @@ async fn two_organizations_live_side_by_side() {
     let aad = alpha_kms::keys::secret_aad(stored.id, &stored.document).unwrap();
     let key_b = org_key(org_b, &root_b.1);
     assert!(
-        alpha_kms::keys::aead_open(&key_b, &aad, &stored.ciphertext).is_none(),
+        alpha_crypto::aead_open(&key_b, &aad, &stored.ciphertext).is_none(),
         "the neighbour's key opens the secret"
     );
     let key_a = org_key(h.org, &h.root.1);
     assert_eq!(
-        alpha_kms::keys::aead_open(&key_a, &aad, &stored.ciphertext)
+        alpha_crypto::aead_open(&key_a, &aad, &stored.ciphertext)
             .unwrap()
             .as_slice(),
         salted(b"a's value")

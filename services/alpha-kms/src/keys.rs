@@ -1,8 +1,6 @@
 //! `org_key`, `anchor_check` and `app_key`, the two AES-256-GCM shapes, signature objects
 //! (Ed25519 and passkey), and the chain walk from a key to its organization's anchor.
 
-use aes_gcm::aead::{Aead, KeyInit, Payload};
-use aes_gcm::{Aes256Gcm, Nonce};
 use alpha_core::{AppId, OrgId, Signer, signing_digest};
 use base64::Engine;
 use base64::prelude::{BASE64_STANDARD, BASE64_URL_SAFE_NO_PAD};
@@ -97,29 +95,6 @@ pub fn scram_verifier(password: &str, salt: &[u8]) -> Result<String, ApiError> {
         BASE64_STANDARD.encode(stored_key),
         BASE64_STANDARD.encode(server_key),
     ))
-}
-
-/// `nonce(12) ‖ AES-256-GCM(key, plaintext, aad)`.
-pub fn aead_seal(key: &[u8; 32], aad: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, ApiError> {
-    let nonce = crate::random::<12>()?;
-    let ct = Aes256Gcm::new(key.into())
-        .encrypt(
-            &Nonce::from(nonce),
-            Payload {
-                msg: plaintext,
-                aad,
-            },
-        )
-        .map_err(|_| ApiError::internal("aead: encryption failed"))?;
-    Ok([nonce.as_slice(), &ct].concat())
-}
-
-pub fn aead_open(key: &[u8; 32], aad: &[u8], blob: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
-    let (nonce, ct) = blob.split_at_checked(12)?;
-    Aes256Gcm::new(key.into())
-        .decrypt(&Nonce::try_from(nonce).ok()?, Payload { msg: ct, aad })
-        .ok()
-        .map(Zeroizing::new)
 }
 
 /// The database is untrusted storage: a Secret's ciphertext opens only beside the document its
@@ -504,16 +479,6 @@ mod tests {
         assert_ne!(*a, *app_key(&org_key, AppId::mint(), "connectors").unwrap());
         assert_ne!(*a, *app_key(&org_key, app, "connector").unwrap());
         assert_ne!(*a, *app_key(&[8; 32], app, "connectors").unwrap());
-    }
-
-    #[test]
-    fn aead_round_trip_binds_aad() {
-        let key = [9u8; 32];
-        let blob = aead_seal(&key, b"aad", b"value").unwrap();
-        assert_eq!(aead_open(&key, b"aad", &blob).unwrap().as_slice(), b"value");
-        assert!(aead_open(&key, b"other", &blob).is_none());
-        assert!(aead_open(&[0; 32], b"aad", &blob).is_none());
-        assert!(aead_open(&key, b"aad", &blob[..5]).is_none());
     }
 
     #[test]

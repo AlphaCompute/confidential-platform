@@ -7,7 +7,7 @@ use alpha_attest::{InstanceEvidence, report_data};
 use alpha_client::tls::PeerCerts;
 use alpha_client::{Client, Identity, JoinRequest, NodeEvidence, Pin, UnsealRequest};
 use alpha_core::{context, signing_digest};
-use alpha_crypto::{INFO_NODE_BOOTSTRAP, INFO_UNSEAL_SHARE, Sealed};
+use alpha_crypto::{INFO_NODE_BOOTSTRAP, INFO_UNSEAL_SHARE, Sealed, aead_open, aead_seal, random};
 use axum::Json;
 use axum::extract::{Extension, Query, State};
 use base64::Engine;
@@ -23,8 +23,8 @@ use crate::audit;
 use crate::body::Body;
 use crate::error::ApiError;
 use crate::instance::{check_nonce, decode32};
-use crate::keys::{self, aead_open, aead_seal};
-use crate::{Intermediates, Node, Phase, certs, random};
+use crate::keys;
+use crate::{Intermediates, Node, Phase, certs};
 
 fn runtime_spki_sha256(node: &Node) -> [u8; 32] {
     Sha256::digest(&node.runtime_spki).into()

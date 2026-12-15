@@ -13,8 +13,9 @@ mod common;
 use std::sync::Arc;
 use std::time::SystemTime;
 
+use alpha_client::log::rfc3339;
 use alpha_core::{AppId, ComposeHash, KeyId, OrgId, PrincipalId, context};
-use alpha_kms::{platform, rfc3339};
+use alpha_kms::platform;
 use common::*;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
