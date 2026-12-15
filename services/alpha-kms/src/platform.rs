@@ -12,18 +12,12 @@ use crate::{Node, audit};
 
 pub const RELOAD_EVERY: Duration = Duration::from_secs(300);
 
-pub use alpha_client::platform::SignedDocument;
+use alpha_client::platform::SignedDocument;
 
 #[derive(Debug)]
 pub struct Verified {
     pub document: PlatformDocument,
     pub signed: SignedDocument,
-}
-
-/// Signatures, `issued_at` not in the future, and a well-formed document.
-pub fn verify(signed: SignedDocument, node: &Node) -> Result<Verified, String> {
-    let document = node.verify_platform(&signed)?;
-    Ok(Verified { document, signed })
 }
 
 /// The stored row, re-verified: a swapped row must not become the reference values. A row stored
@@ -41,9 +35,10 @@ pub async fn load_stored(node: &Node) -> Result<Option<Verified>, ApiError> {
         signatures: serde_json::from_value(signatures)
             .map_err(|e| ApiError::internal(format!("stored platform document: {e}")))?,
     };
-    verify(signed, node)
-        .map(Some)
-        .map_err(|e| ApiError::internal(format!("stored platform document: {e}")))
+    let document = node
+        .verify_platform(&signed)
+        .map_err(|e| ApiError::internal(format!("stored platform document: {e}")))?;
+    Ok(Some(Verified { document, signed }))
 }
 
 /// Applies a verified document: the row moves only to a higher version (with a
@@ -98,16 +93,15 @@ pub async fn apply(node: &Node, verified: Verified) -> Result<(), ApiError> {
 }
 
 pub async fn reload(node: &Node) -> Result<(), ApiError> {
-    let signed = alpha_client::platform::fetch_signed(node.platform_document_url())
+    let (signed, document) = node
+        .fetch_platform()
         .await
-        .map_err(|e| ApiError::internal(e.to_string()))?;
-    let verified =
-        verify(signed, node).map_err(|e| ApiError::internal(format!("platform document: {e}")))?;
+        .map_err(|e| ApiError::internal(format!("platform document: {e}")))?;
     if !node.has_database() {
-        node.remember_platform(verified.document);
+        node.remember_platform(document);
         return Ok(());
     }
-    apply(node, verified).await
+    apply(node, Verified { document, signed }).await
 }
 
 /// Start: the stored row, then the URL; afterwards one tick every five minutes. A Kata node runs
@@ -179,7 +173,6 @@ mod tests {
             substrate: alpha_tsm::Substrate::Kata,
             kms_endpoints: vec![],
             platform_document_url: url,
-            nvidia_ocsp_url: String::new(),
             #[cfg(feature = "dev-root")]
             dev_root_kek: None,
         };

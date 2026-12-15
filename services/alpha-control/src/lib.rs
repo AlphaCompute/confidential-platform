@@ -120,6 +120,12 @@ pub enum Error {
     Internal(String),
 }
 
+impl From<alpha_crypto::Error> for Error {
+    fn from(e: alpha_crypto::Error) -> Self {
+        Error::internal(e.to_string())
+    }
+}
+
 impl Error {
     pub fn internal(message: impl Into<String>) -> Self {
         Error::Internal(message.into())
@@ -186,20 +192,9 @@ impl IntoResponse for Error {
 
 pub const SCOPES: [&str; 5] = ["apps:read", "apps:write", "deploy", "org:admin", "onboard"];
 
-fn fill(bytes: &mut [u8]) -> Result<(), Error> {
-    getrandom::fill(bytes).map_err(|e| Error::internal(format!("rng: {e}")))
-}
-
-fn random<const N: usize>() -> Result<[u8; N], Error> {
-    let mut bytes = [0u8; N];
-    fill(&mut bytes)?;
-    Ok(bytes)
-}
-
 /// A new operational API key `alpha_<base32>` and the SHA-256 its row keeps.
 pub fn mint_token() -> Result<(String, [u8; 32]), Error> {
-    let mut secret = Zeroizing::new([0u8; 32]);
-    fill(secret.as_mut_slice())?;
+    let secret = Zeroizing::new(alpha_crypto::random::<32>()?);
     let token = format!(
         "alpha_{}",
         data_encoding::BASE32_NOPAD
@@ -265,7 +260,7 @@ impl FromRequestParts<Arc<AppState>> for Caller {
             .and_then(|v| v.strip_prefix("Bearer "))
             .ok_or(Error::Unauthorized)?;
         let hash: [u8; 32] = Sha256::digest(presented.as_bytes()).into();
-        if alpha_client::bearer_matches(&hash, &state.operator_token_sha256) {
+        if alpha_core::bearer_matches(&hash, &state.operator_token_sha256) {
             return Ok(Caller::Operator);
         }
         sqlx::query_as(
@@ -313,11 +308,13 @@ pub(crate) async fn platform(state: &AppState) -> Result<(i64, PlatformDocument)
         alpha_client::warn!("platform_document_unavailable", error = e.kind());
         Error::Unavailable("the platform document is unavailable".into())
     };
-    let signed = alpha_client::platform::fetch_signed(&state.platform_document_url)
-        .await
-        .map_err(unavailable)?;
-    let document = alpha_client::platform::verify(&signed, &state.release_keys, SystemTime::now())
-        .map_err(unavailable)?;
+    let (_, document) = alpha_client::platform::fetch_verified(
+        &state.platform_document_url,
+        &state.release_keys,
+        SystemTime::now,
+    )
+    .await
+    .map_err(unavailable)?;
     let version = i64::try_from(document.version)
         .map_err(|_| Error::Unavailable("platform document version overflows".into()))?;
     // Read first, so a create under the current version takes no row lock.

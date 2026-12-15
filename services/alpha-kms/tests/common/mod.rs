@@ -11,10 +11,11 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use alpha_attest::{EVIDENCE_FORMAT, EventLogEntry, Evidence};
 use alpha_channel::receipt::{self, Expected};
 use alpha_cli::node::{NodeIdentity, ShareFile};
+use alpha_client::log::rfc3339;
 use alpha_client::{Client, Pin};
 use alpha_core::{AppId, ComposeHash, KeyId, OrgId, PrincipalId, context};
 use alpha_crypto::{INFO_UNSEAL_SHARE, PrivateKey, PublicKey};
-use alpha_kms::{Clock, CollateralSource, Config, Node, certs, platform, rfc3339, tls};
+use alpha_kms::{Clock, CollateralSource, Config, Node, certs, platform, tls};
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use ed25519_dalek::SigningKey;
@@ -254,7 +255,6 @@ pub async fn start_node_on(
         substrate,
         kms_endpoints: vec![],
         platform_document_url: release_url.to_owned(),
-        nvidia_ocsp_url: String::new(),
         #[cfg(feature = "dev-root")]
         dev_root_kek: None,
     };
@@ -693,6 +693,11 @@ impl Passkey {
             None,
         )
     }
+}
+
+/// The App `k3-app.toml` names in its `[data]`.
+pub fn kata_app() -> AppId {
+    "0199e000-0000-7000-8000-00000000a11d".parse().unwrap()
 }
 
 pub fn code(reply: &Value) -> &str {

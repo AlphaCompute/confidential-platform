@@ -17,7 +17,7 @@ use sha2::{Digest, Sha256};
 use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
-use crate::{AppState, Caller, Error, audit, random};
+use crate::{AppState, Caller, Error, audit};
 
 const CROCKFORD: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
@@ -31,9 +31,9 @@ pub async fn open(
     principal_id: Option<Uuid>,
     lifetime: &str,
 ) -> Result<(String, String), Error> {
-    let ticket = BASE64URL_NOPAD.encode(&random::<32>()?);
+    let ticket = BASE64URL_NOPAD.encode(&alpha_crypto::random::<32>()?);
     // 256 is a multiple of 32, so every character is uniform.
-    let code: String = random::<8>()?
+    let code: String = alpha_crypto::random::<8>()?
         .iter()
         .filter_map(|b| CROCKFORD.get(usize::from(b & 31)).map(|c| char::from(*c)))
         .collect();
@@ -400,7 +400,7 @@ pub async fn session(
     if !is_owner {
         return Err(Error::SessionRefused);
     }
-    let secret = BASE64URL_NOPAD.encode(&random::<32>()?);
+    let secret = BASE64URL_NOPAD.encode(&alpha_crypto::random::<32>()?);
     sqlx::query("update organizations set owner_principal_id = $1 where id = $2")
         .bind(principal_id)
         .bind(org_id)

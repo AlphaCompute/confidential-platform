@@ -58,9 +58,9 @@ async fn edge_tls_key(runtime: &Runtime) -> Zeroizing<Vec<u8>> {
             .key(KEY_PURPOSE)
             .await
             .map_err(|e| e.to_string())
-            .and_then(|k| alpha_client::decode("key", &k.key).map_err(|e| e.to_string()));
+            .and_then(|k| k.bytes().map_err(|e| e.to_string()));
         match decoded {
-            Ok(key) => return Zeroizing::new(key),
+            Ok(key) => return key,
             Err(e) => alpha_client::warn!(
                 "edge_tls_key_failed",
                 error = alpha_client::log::Field::text(&e)
@@ -250,10 +250,9 @@ impl Endpoint {
         let Some(upstream) = config.tls_upstream.clone() else {
             return Ok(None);
         };
-        let callers_empty = config.tls_callers.is_empty();
         let callers = config.tls_callers.clone().into();
         let configs = Arc::new(Configs {
-            instance: server_config(runtime.clone(), !callers_empty)?,
+            instance: server_config(runtime.clone(), !config.tls_callers.is_empty())?,
             public: config.public.clone().map(|name| (name, Arc::default())),
         });
         Ok(Some(Self {

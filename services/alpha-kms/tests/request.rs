@@ -13,7 +13,7 @@ mod common;
 
 use std::sync::{Arc, Mutex};
 
-use alpha_cli::deploy::Shroud;
+use alpha_cli::instances::Shroud;
 use alpha_cli::request::{Call, run, send_to};
 use alpha_core::{AppId, ComposeHash, compose_hash};
 use axum::http::HeaderMap;

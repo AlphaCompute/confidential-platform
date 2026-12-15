@@ -21,9 +21,7 @@ pub mod runtime;
 pub mod tls;
 
 use alpha_attest::{AttestationResult, InstanceEvidence};
-use alpha_core::{
-    AppId, ComposeHash, KeyId, OrgId, PrincipalId, SecretId, context, signing_digest,
-};
+use alpha_core::{AppId, ComposeHash, KeyId, OrgId, context, signing_digest};
 use alpha_crypto::{PublicKey, Sealed};
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
@@ -226,6 +224,14 @@ pub struct DerivedKey {
     pub key: zeroize::Zeroizing<String>,
 }
 
+impl DerivedKey {
+    /// # Errors
+    /// Fails when the key is not base64url.
+    pub fn bytes(&self) -> Result<zeroize::Zeroizing<Vec<u8>>, Error> {
+        decode("key", &self.key).map(zeroize::Zeroizing::new)
+    }
+}
+
 impl std::fmt::Debug for DerivedKey {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("DerivedKey")
@@ -240,56 +246,6 @@ pub struct RevisionRegistered {
     pub app_id: AppId,
     pub org_id: OrgId,
     pub created_at: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub receipt: Option<Value>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct RevisionRevoked {
-    pub compose_hash: ComposeHash,
-    pub revoked_at: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub receipt: Option<Value>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct SecretPut {
-    pub id: SecretId,
-    pub name: String,
-    pub app_ids: Vec<AppId>,
-    pub content_sha256: String,
-    pub issued_at: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub receipt: Option<Value>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct SecretDeleted {
-    pub name: String,
-    pub deleted_at: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub receipt: Option<Value>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct KeyRegistered {
-    pub id: KeyId,
-    pub principal_id: PrincipalId,
-    pub org_id: OrgId,
-    /// Only a root key registration answers with the stored key: it is how the organization
-    /// learns whose root key holds its identifier.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub public_key: Option<String>,
-    pub created_at: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub receipt: Option<Value>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct KeyRevoked {
-    pub key_id: KeyId,
-    pub revoked_at: String,
-    pub reason: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub receipt: Option<Value>,
 }
@@ -339,22 +295,7 @@ impl NodeEvidence {
     }
 }
 
-/// A presented bearer against the expected one, compared by SHA-256 digest in constant time so
-/// neither the value nor its length shows in the timing. An empty expected bearer matches nothing:
-/// a Secret stored empty must not open the route to an empty token.
-pub fn bearer_matches(presented: &[u8], expected: &[u8]) -> bool {
-    use sha2::{Digest, Sha256};
-    if expected.is_empty() {
-        return false;
-    }
-    let (a, b) = (Sha256::digest(presented), Sha256::digest(expected));
-    a.iter()
-        .zip(b.iter())
-        .fold(0u8, |diff, (x, y)| diff | (x ^ y))
-        == 0
-}
-
-pub fn decode(field: &str, text: &str) -> Result<Vec<u8>, Error> {
+fn decode(field: &str, text: &str) -> Result<Vec<u8>, Error> {
     BASE64_URL_SAFE_NO_PAD
         .decode(text)
         .map_err(|_| Error::Invalid(format!("{field}: not base64url")))
@@ -400,7 +341,7 @@ pub struct BootstrapPayload {
 
 impl BootstrapReply {
     /// ECDSA P-256 (r‖s) by the node's runtime key over `signing_digest(NODE_BOOTSTRAP, payload)`.
-    pub fn verify(&self, runtime_spki: &[u8]) -> Result<BootstrapPayload, Error> {
+    fn verify(&self, runtime_spki: &[u8]) -> Result<BootstrapPayload, Error> {
         let refuse = |m: &str| Error::Invalid(format!("bootstrap reply: {m}"));
         if self.signature.algorithm != "ecdsa-p256" {
             return Err(refuse("algorithm is not ecdsa-p256"));
@@ -449,6 +390,35 @@ pub struct JoinReply {
     pub database_password: Option<String>,
 }
 
+/// A [`JoinReply`] with its fields decoded.
+#[derive(Debug)]
+pub struct Joined {
+    pub tenant_kek_root: zeroize::Zeroizing<[u8; 32]>,
+    pub ca_key: zeroize::Zeroizing<Vec<u8>>,
+    pub ca_cert: Vec<u8>,
+    pub database_password: Option<String>,
+}
+
+impl TryFrom<JoinReply> for Joined {
+    type Error = Error;
+
+    fn try_from(reply: JoinReply) -> Result<Self, Error> {
+        let field = |name: &str, text: &str| {
+            decode(name, text).map_err(|e| Error::Invalid(format!("join reply: {e}")))
+        };
+        let tenant_kek_root = field("tenant_kek_root", &reply.tenant_kek_root)?
+            .as_slice()
+            .try_into()
+            .map_err(|_| Error::Invalid("join reply: tenant_kek_root".into()))?;
+        Ok(Self {
+            tenant_kek_root: zeroize::Zeroizing::new(tenant_kek_root),
+            ca_key: zeroize::Zeroizing::new(field("ca_key", &reply.ca_key)?),
+            ca_cert: field("ca_cert", &reply.ca_cert)?,
+            database_password: reply.database_password,
+        })
+    }
+}
+
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Covers the slowest route: appraising evidence fetches PCS collateral through a PCCS whose
 /// cache may be cold, and a sealed node generates a quote to answer the evidence route.
@@ -462,6 +432,54 @@ pub fn http() -> reqwest::ClientBuilder {
     reqwest::Client::builder()
         .connect_timeout(CONNECT_TIMEOUT)
         .timeout(REQUEST_TIMEOUT)
+}
+
+/// `https://host[:port]` without a path, credentials, query or fragment, trailing slash trimmed.
+#[must_use]
+pub fn origin(raw: &str) -> Option<String> {
+    let url = reqwest::Url::parse(raw).ok()?;
+    (url.scheme() == "https"
+        && url.host_str().is_some()
+        && url.path() == "/"
+        && url.query().is_none()
+        && url.fragment().is_none()
+        && url.username().is_empty()
+        && url.password().is_none())
+    .then(|| url.as_str().trim_end_matches('/').to_owned())
+}
+
+/// A builder for a connection pinned to `pin` (none: any chain, as the caller then checks the
+/// peer itself). It follows no redirect, which would leave the pinned peer, and uses no proxy.
+/// It sets no timeout: each caller picks its own.
+///
+/// # Errors
+/// Fails when `pin` is malformed.
+pub fn pinned_client(pin: Option<Pin>) -> Result<reqwest::ClientBuilder, Error> {
+    Ok(outbound(tls::client_config(
+        pin,
+        None,
+        system_time_provider(),
+    )?))
+}
+
+/// As [`pinned_client`], presenting whatever `cert` resolves at each handshake, with `time` as
+/// the clock certificate validity is judged by.
+///
+/// # Errors
+/// Fails when `pin` is malformed.
+pub fn renewing_client(
+    pin: Pin,
+    cert: Arc<dyn rustls::client::ResolvesClientCert>,
+    time: TimeProvider,
+) -> Result<reqwest::ClientBuilder, Error> {
+    Ok(outbound(tls::renewing_client_config(pin, cert, time)?))
+}
+
+fn outbound(config: rustls::ClientConfig) -> reqwest::ClientBuilder {
+    reqwest::Client::builder()
+        .tls_backend_preconfigured(config)
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
 }
 
 /// A redirect would leave the pinned peer.
@@ -511,19 +529,11 @@ pub struct Client {
 
 impl Client {
     pub fn new(endpoints: Vec<String>, pin: Pin) -> Result<Self, Error> {
-        Self::with_identity(endpoints, pin, None)
+        Self::configured(endpoints, pin, None, system_time_provider())
     }
 
-    pub fn with_identity(
-        endpoints: Vec<String>,
-        pin: Pin,
-        identity: Option<Identity>,
-    ) -> Result<Self, Error> {
-        Self::configured(endpoints, pin, identity, system_time_provider())
-    }
-
-    /// Everything the constructors above default: `time` is the clock the server's
-    /// certificate validity is judged by.
+    /// Everything `new` defaults: `identity` is the client's own certificate, `time` the clock the
+    /// server's certificate validity is judged by.
     pub fn configured(
         endpoints: Vec<String>,
         pin: Pin,
@@ -602,12 +612,36 @@ impl Client {
 
     // Instance API
 
-    pub async fn attest_nonce(&self) -> Result<Nonce, Error> {
-        self.request(Method::POST, "/v1/attest/nonce", None).await
+    async fn attest_nonce(&self) -> Result<[u8; 32], Error> {
+        let nonce: Nonce = self.request(Method::POST, "/v1/attest/nonce", None).await?;
+        decode("nonce", &nonce.nonce)?
+            .try_into()
+            .map_err(|_| Error::Invalid("nonce is not 32 bytes".into()))
     }
 
-    pub async fn attest(&self, body: &AttestRequest) -> Result<AttestReply, Error> {
-        self.post("/v1/attest", body).await
+    /// Attests under a fresh nonce: `evidence` makes the evidence bound to it, and the reply
+    /// comes with that evidence and the nonce.
+    ///
+    /// # Errors
+    /// Fails when the nonce or the attestation fails, or with what `evidence` fails with.
+    pub async fn attest<E: From<Error>>(
+        &self,
+        runtime_pubkey: &[u8],
+        evidence: impl AsyncFnOnce([u8; 32]) -> Result<InstanceEvidence, E>,
+    ) -> Result<(AttestReply, InstanceEvidence, [u8; 32]), E> {
+        let nonce = self.attest_nonce().await?;
+        let evidence = evidence(nonce).await?;
+        let reply = self
+            .post(
+                "/v1/attest",
+                &AttestRequest {
+                    runtime_pubkey: BASE64_URL_SAFE_NO_PAD.encode(runtime_pubkey),
+                    nonce: BASE64_URL_SAFE_NO_PAD.encode(nonce),
+                    evidence: evidence.clone(),
+                },
+            )
+            .await?;
+        Ok((reply, evidence, nonce))
     }
 
     pub async fn get_secret(&self, name: &str) -> Result<Secret, Error> {
@@ -620,54 +654,47 @@ impl Client {
             .await
     }
 
-    // Control API
-
-    pub async fn register_revision(&self, body: &Signed) -> Result<RevisionRegistered, Error> {
-        self.post("/v1/revisions", body).await
-    }
-
-    pub async fn revoke_revision(
-        &self,
-        compose_hash: ComposeHash,
-        body: &Signed,
-    ) -> Result<RevisionRevoked, Error> {
-        self.post(&format!("/v1/revisions/{compose_hash}/revoke"), body)
-            .await
-    }
-
-    pub async fn put_secret(&self, name: &str, body: &PutSecretBody) -> Result<SecretPut, Error> {
-        self.request(
-            Method::PUT,
-            &format!("/v1/secrets/{name}"),
-            Some(&json!(body)),
-        )
-        .await
-    }
-
-    pub async fn delete_secret(&self, name: &str, body: &Signed) -> Result<SecretDeleted, Error> {
-        self.post(&format!("/v1/secrets/{name}/delete"), body).await
-    }
-
-    pub async fn register_key(&self, body: &Signed) -> Result<KeyRegistered, Error> {
-        self.post("/v1/keys", body).await
-    }
-
-    pub async fn revoke_key(&self, key_id: KeyId, body: &Signed) -> Result<KeyRevoked, Error> {
-        self.post(&format!("/v1/keys/{key_id}/revoke"), body).await
-    }
-
     // Node API; the evidence route is [`fetch_node_evidence`], the pin comes from its reply.
 
-    pub async fn bootstrap(&self, body: &BootstrapRequest) -> Result<BootstrapReply, Error> {
-        self.post("/v1/node/bootstrap", body).await
+    /// The payload of the reply, accepted only when the node's runtime key signed it.
+    ///
+    /// # Errors
+    /// Fails when the call fails or the signature does not verify under `runtime_spki`.
+    pub async fn bootstrap(
+        &self,
+        body: &BootstrapRequest,
+        runtime_spki: &[u8],
+    ) -> Result<BootstrapPayload, Error> {
+        let reply: BootstrapReply = self.post("/v1/node/bootstrap", body).await?;
+        reply.verify(runtime_spki)
     }
 
     pub async fn unseal(&self, body: &UnsealRequest) -> Result<UnsealReply, Error> {
         self.post("/v1/node/unseal", body).await
     }
 
-    pub async fn join(&self, body: &JoinRequest) -> Result<JoinReply, Error> {
-        self.post("/v1/node/join", body).await
+    /// As [`Client::attest`], for a node that joins the one it asks.
+    ///
+    /// # Errors
+    /// Fails when the nonce or the join fails, or with what `evidence` fails with.
+    pub async fn join<E: From<Error>>(
+        &self,
+        xwing_pubkey: PublicKey,
+        evidence: impl AsyncFnOnce([u8; 32]) -> Result<InstanceEvidence, E>,
+    ) -> Result<Joined, E> {
+        let nonce = self.attest_nonce().await?;
+        let evidence = evidence(nonce).await?;
+        let reply: JoinReply = self
+            .post(
+                "/v1/node/join",
+                &JoinRequest {
+                    nonce: BASE64_URL_SAFE_NO_PAD.encode(nonce),
+                    evidence,
+                    xwing_pubkey,
+                },
+            )
+            .await?;
+        Ok(reply.try_into()?)
     }
 }
 
@@ -773,20 +800,6 @@ pub async fn fetch_node_evidence(
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn a_bearer_matches_only_itself() {
-        assert!(super::bearer_matches(b"right", b"right"));
-        assert!(!super::bearer_matches(b"right", b"wrong"));
-        assert!(!super::bearer_matches(b"right", b"right-longer"));
-        assert!(!super::bearer_matches(b"", b"right"));
-    }
-
-    #[test]
-    fn an_empty_expected_bearer_matches_nothing() {
-        assert!(!super::bearer_matches(b"", b""));
-        assert!(!super::bearer_matches(b"right", b""));
-    }
-
     use super::*;
 
     fn round_trip(text: &str) -> serde_json::Result<String> {
@@ -808,18 +821,6 @@ mod tests {
         let text = r#"{"key_id":"01920000-0000-7000-8000-000000000001","algorithm":"ed25519","signature":"AAAA","authenticator_data":"AAAA","client_data_json":"e30"}"#;
         assert_eq!(round_trip(text).unwrap(), text);
         assert!(round_trip(r#"{"algorithm":"ed25519","signature":"AAAA","extra":1}"#).is_err());
-    }
-
-    #[test]
-    fn a_control_reply_keeps_a_receipt_whose_shape_grew() {
-        let receipt = json!({"document": {}, "signature": {}, "certificate_chain": [], "new": 1});
-        let reply: RevisionRevoked = serde_json::from_value(json!({
-            "compose_hash": format!("sha256:{}", "0".repeat(64)),
-            "revoked_at": "2026-06-01T00:00:00Z",
-            "receipt": receipt,
-        }))
-        .unwrap();
-        assert_eq!(reply.receipt, Some(receipt));
     }
 
     #[test]

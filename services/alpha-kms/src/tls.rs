@@ -6,10 +6,10 @@ use std::sync::Arc;
 use parking_lot::RwLock;
 use std::time::SystemTime;
 
-use alpha_client::tls::provider;
+use alpha_client::tls::{certified, provider};
 use rustls::client::danger::HandshakeSignatureValid;
 use rustls::crypto::CryptoProvider;
-use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, UnixTime};
+use rustls::pki_types::{CertificateDer, UnixTime};
 use rustls::server::danger::{ClientCertVerified, ClientCertVerifier};
 use rustls::server::{ClientHello, ResolvesServerCert};
 use rustls::sign::CertifiedKey;
@@ -18,25 +18,16 @@ use rustls::{DigitallySignedStruct, DistinguishedName, ServerConfig, SignatureSc
 use crate::certs;
 use crate::error::ApiError;
 
-fn certified(pkcs8: &[u8], chain: Vec<Vec<u8>>) -> Result<Arc<CertifiedKey>, ApiError> {
-    let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(pkcs8.to_vec()));
-    let signing = provider()
-        .key_provider
-        .load_private_key(key)
-        .map_err(|e| ApiError::internal(format!("runtime key: {e}")))?;
-    Ok(Arc::new(CertifiedKey::new(
-        chain.into_iter().map(CertificateDer::from).collect(),
-        signing,
-    )))
-}
-
 #[derive(Debug)]
 pub struct ServerCert(RwLock<Arc<CertifiedKey>>);
 
 impl ServerCert {
     pub fn sealed(runtime_pkcs8: &[u8], now: SystemTime) -> Result<Self, ApiError> {
         let cert = certs::self_signed(&certs::key_pair(runtime_pkcs8)?, now)?;
-        Ok(Self(RwLock::new(certified(runtime_pkcs8, vec![cert])?)))
+        Ok(Self(RwLock::new(certified(
+            vec![CertificateDer::from(cert)],
+            runtime_pkcs8,
+        )?)))
     }
 
     pub fn serve(
@@ -45,7 +36,10 @@ impl ServerCert {
         leaf_der: Vec<u8>,
         ca_der: Vec<u8>,
     ) -> Result<(), ApiError> {
-        *self.0.write() = certified(runtime_pkcs8, vec![leaf_der, ca_der])?;
+        *self.0.write() = certified(
+            vec![CertificateDer::from(leaf_der), CertificateDer::from(ca_der)],
+            runtime_pkcs8,
+        )?;
         Ok(())
     }
 

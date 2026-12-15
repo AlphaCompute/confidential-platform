@@ -6,7 +6,8 @@ use std::time::{Duration, SystemTime};
 
 use alpha_attest::PlatformDocument;
 use alpha_cli::call::Route;
-use alpha_cli::deploy::{Shroud, wrap};
+use alpha_cli::deploy::wrap;
+use alpha_cli::instances::Shroud;
 use alpha_cli::keyfile::{self, Algorithm};
 use alpha_cli::request::Call;
 use alpha_cli::{coco, instances, node, sign};
@@ -428,14 +429,28 @@ fn read_file(path: &Path) -> Result<Vec<u8>, Exit> {
     fs::read(path).map_err(|e| Exit::Usage(format!("{}: {e}", path.display())))
 }
 
+fn read_text(path: &Path) -> Result<String, Exit> {
+    fs::read_to_string(path).map_err(|e| Exit::Usage(format!("{}: {e}", path.display())))
+}
+
 fn read_json(path: &Path) -> Result<Value, Exit> {
     let text = read_file(path)?;
     serde_json::from_slice(&text).map_err(|e| Exit::Usage(format!("{}: {e}", path.display())))
 }
 
+fn signed_document(value: Value) -> Result<SignedDocument, Exit> {
+    serde_json::from_value(value).map_err(|e| Exit::Refused(format!("artifact: {e}")))
+}
+
+fn shroud(config: &Config) -> Result<Shroud, Exit> {
+    Ok(Shroud {
+        url: need(config.shroud_url.clone(), "shroud-url")?,
+        api_key: need(config.shroud_api_key.clone(), "shroud-api-key")?,
+    })
+}
+
 fn read_spec(path: &Path) -> Result<alpha_cli::deploy::AppSpec, Exit> {
-    let text =
-        fs::read_to_string(path).map_err(|e| Exit::Usage(format!("{}: {e}", path.display())))?;
+    let text = read_text(path)?;
     alpha_cli::deploy::parse(&text).map_err(|e| Exit::Usage(format!("{}: {e}", path.display())))
 }
 
@@ -448,19 +463,15 @@ async fn platform_document(config: &Config, now: SystemTime) -> Result<PlatformD
         config.platform_document_url.as_deref(),
         "platform-document-url",
     )?;
-    let signed = alpha_client::platform::fetch_signed(url).await?;
-    let doc = alpha_client::platform::verify(&signed, &alpha_cli::release_keys()?, now)?;
+    let (signed, doc) =
+        alpha_client::platform::fetch_verified(url, &alpha_cli::release_keys()?, || now).await?;
     let state = alpha_cli::platform::state_file()?;
     alpha_cli::platform::remember(&state, url, &signed.document, doc.version)?;
     Ok(doc)
 }
 
-/// The admin's pin: `kms_ca_pem` of the platform document fetched and verified now.
-async fn admin_client(config: &Config, now: SystemTime) -> Result<Client, Exit> {
-    Ok(admin_client_and_document(config, now).await?.0)
-}
-
-/// The same, keeping the document: `deploy --wait` pins the Endpoint to the same `kms_ca_pem`
+/// The admin's pin is `kms_ca_pem` of the platform document fetched and verified now.
+/// The document is kept because `deploy --wait` pins the Endpoint to the same `kms_ca_pem`
 /// and must not fetch it twice.
 async fn admin_client_and_document(
     config: &Config,
@@ -508,11 +519,9 @@ async fn run(cli: Cli) -> Result<Value, Exit> {
             payload,
         } => {
             let payload = read_json(&payload)?;
-            let value = value
-                .map(|p| fs::read(&p).map_err(|e| Exit::Usage(format!("{}: {e}", p.display()))))
-                .transpose()?;
+            let value = value.map(|p| read_file(&p)).transpose()?;
             let key = read_ed25519(&key)?;
-            let client = admin_client(config, now).await?;
+            let client = admin_client_and_document(config, now).await?.0;
             Ok(alpha_cli::call::run(
                 &client,
                 route,
@@ -531,7 +540,7 @@ async fn run(cli: Cli) -> Result<Value, Exit> {
             label,
         } => {
             let key = read_ed25519(&key)?;
-            let client = admin_client(config, now).await?;
+            let client = admin_client_and_document(config, now).await?.0;
             Ok(alpha_cli::call::root_key(&client, org_id, principal_id, &label, &key, now).await?)
         }
         Command::Sign {
@@ -544,25 +553,20 @@ async fn run(cli: Cli) -> Result<Value, Exit> {
         } => {
             let document = read_json(&document)?;
             if check {
-                let artifact: SignedDocument = serde_json::from_value(document)
-                    .map_err(|e| Exit::Refused(format!("artifact: {e}")))?;
+                let artifact = signed_document(document)?;
                 let summary = sign::check(&artifact, &alpha_cli::release_keys()?, now)?;
                 return Ok(json!(summary));
             }
             let read = |paths: Vec<PathBuf>| {
                 paths
                     .iter()
-                    .map(|p| {
-                        fs::read_to_string(p)
-                            .map_err(|e| Exit::Usage(format!("{}: {e}", p.display())))
-                    })
+                    .map(|p| read_text(p))
                     .collect::<Result<Vec<_>, _>>()
             };
             let (compose, init_data) = (read(compose)?, read(init_data)?);
-            let previous = match previous {
-                Some(path) => Some(sign::artifact(read_json(&path)?)?),
-                None => None,
-            };
+            let previous = previous
+                .map(|p| read_json(&p).and_then(|v| Ok(sign::artifact(v)?)))
+                .transpose()?;
             let keys = alpha_cli::release_keys()?;
             let artifact = sign::artifact(document)?;
             let changes = sign::diff(previous.as_ref(), &artifact.document, &keys, now)?;
@@ -623,10 +627,7 @@ async fn run(cli: Cli) -> Result<Value, Exit> {
             let shroud = if register_only {
                 None
             } else {
-                Some(Shroud {
-                    url: need(config.shroud_url.clone(), "shroud-url")?,
-                    api_key: need(config.shroud_api_key.clone(), "shroud-api-key")?,
-                })
+                Some(shroud(config)?)
             };
             let key = read_ed25519(&key)?;
             let (client, doc) = admin_client_and_document(config, now).await?;
@@ -636,8 +637,7 @@ async fn run(cli: Cli) -> Result<Value, Exit> {
                 app_id,
                 revision,
                 deploy,
-                key_id,
-                &key,
+                (key_id, &key),
                 shroud.as_ref(),
                 wait,
             )
@@ -653,11 +653,9 @@ async fn run(cli: Cli) -> Result<Value, Exit> {
                     compose,
                 },
         } => {
-            let bytes = fs::read(&compose)
-                .map_err(|e| Exit::Usage(format!("{}: {e}", compose.display())))?;
+            let bytes = read_file(&compose)?;
             let plain = wrap::parse(&bytes)?;
-            let artifact: SignedDocument = serde_json::from_value(read_json(&platform)?)
-                .map_err(|e| Exit::Refused(format!("artifact: {e}")))?;
+            let artifact = signed_document(read_json(&platform)?)?;
             let runtime =
                 wrap::runtime(&artifact, &alpha_cli::release_keys()?, now, &runtime_image)?;
             let digests = if no_resolve {
@@ -682,15 +680,10 @@ async fn run(cli: Cli) -> Result<Value, Exit> {
                     pod,
                 },
         } => {
-            let bytes =
-                fs::read(&pod).map_err(|e| Exit::Usage(format!("{}: {e}", pod.display())))?;
+            let bytes = read_file(&pod)?;
             let pod = coco::parse(&bytes)?;
             let policy = coco::Kata::read(&kata)?.genpolicy(&pod)?;
-            let network = network
-                .map(|p| {
-                    fs::read_to_string(&p).map_err(|e| Exit::Usage(format!("{}: {e}", p.display())))
-                })
-                .transpose()?;
+            let network = network.map(|p| read_text(&p)).transpose()?;
             let kms_ca_pem = match (&registry_auth, &pull_proxy) {
                 (None, None) => None,
                 _ => Some(platform_document(config, now).await?.kms_ca_pem),
@@ -753,7 +746,7 @@ async fn run(cli: Cli) -> Result<Value, Exit> {
                 .build()
                 .map_err(|e| format!("http client: {e}"))?;
             for signer in &signers {
-                let nonce = alpha_cli::random()?;
+                let nonce = alpha_crypto::random().map_err(|e| e.to_string())?;
                 let request = signer.request(&nonce).map_err(|e| e.to_string())?;
                 let answer =
                     alpha_client::fetch_ocsp(&http, alpha_client::NVIDIA_OCSP_URL, request)
@@ -776,8 +769,7 @@ async fn run(cli: Cli) -> Result<Value, Exit> {
                     pod,
                 },
         } => {
-            let rendered = fs::read_to_string(&pod)
-                .map_err(|e| Exit::Usage(format!("{}: {e}", pod.display())))?;
+            let rendered = read_text(&pod)?;
             let key = read_ed25519(&key)?;
             let file = alpha_cli::catalog::sign(&rendered, &id, &version, &title, &key)?;
             let path = out_dir.join(alpha_cli::catalog::file_name(&file));
@@ -790,10 +782,7 @@ async fn run(cli: Cli) -> Result<Value, Exit> {
             }))
         }
         Command::Instances { app, command } => {
-            let shroud = Shroud {
-                url: need(config.shroud_url.clone(), "shroud-url")?,
-                api_key: need(config.shroud_api_key.clone(), "shroud-api-key")?,
-            };
+            let shroud = shroud(config)?;
             match command {
                 InstancesCommand::List => Ok(instances::list(&shroud, app).await?),
                 InstancesCommand::Add {
@@ -804,13 +793,14 @@ async fn run(cli: Cli) -> Result<Value, Exit> {
                     let resources = cpu
                         .zip(memory_mib)
                         .map(|(cpu, memory_mib)| json!({ "cpu": cpu, "memory_mib": memory_mib }));
-                    let doc = match wait {
-                        Some(_) => Some(platform_document(config, now).await?),
+                    let wait = match wait {
+                        Some(s) => Some((
+                            Duration::from_secs(s),
+                            platform_document(config, now).await?.kms_ca_pem,
+                        )),
                         None => None,
                     };
-                    let wait = wait
-                        .zip(doc.as_ref())
-                        .map(|(s, d)| (Duration::from_secs(s), d.kms_ca_pem.as_str()));
+                    let wait = wait.as_ref().map(|(d, pem)| (*d, pem.as_str()));
                     Ok(instances::add(&shroud, app, resources, wait).await?)
                 }
                 InstancesCommand::Stop {
@@ -829,12 +819,8 @@ async fn run(cli: Cli) -> Result<Value, Exit> {
             method,
             path,
         } => {
-            let shroud = Shroud {
-                url: need(config.shroud_url.clone(), "shroud-url")?,
-                api_key: need(config.shroud_api_key.clone(), "shroud-api-key")?,
-            };
-            let bearer = fs::read_to_string(&bearer_file)
-                .map_err(|e| Exit::Usage(format!("{}: {e}", bearer_file.display())))?;
+            let shroud = shroud(config)?;
+            let bearer = read_text(&bearer_file)?;
             let bearer = bearer.trim();
             if bearer.is_empty() {
                 return Err(Exit::Usage(format!("{} is empty", bearer_file.display())));
@@ -870,9 +856,7 @@ async fn run(cli: Cli) -> Result<Value, Exit> {
         } => {
             let init_data = init_data
                 .map(|path| {
-                    fs::read_to_string(&path)
-                        .map_err(|e| e.to_string())
-                        .and_then(|text| InitData::parse(text).map_err(|e| e.to_string()))
+                    InitData::parse(read_text(&path)?)
                         .map_err(|e| Exit::Usage(format!("{}: {e}", path.display())))
                 })
                 .transpose()?;
@@ -905,8 +889,7 @@ async fn run(cli: Cli) -> Result<Value, Exit> {
         } => {
             let database_password = database_password_file
                 .map(|path| {
-                    let text = fs::read_to_string(&path)
-                        .map_err(|e| Exit::Usage(format!("{}: {e}", path.display())))?;
+                    let text = read_text(&path)?;
                     match text.trim() {
                         "" => Err(Exit::Usage(format!("{}: empty", path.display()))),
                         password => Ok(password.to_owned()),
@@ -915,8 +898,7 @@ async fn run(cli: Cli) -> Result<Value, Exit> {
                 .transpose()?;
             let mut keys = Vec::new();
             for path in &custodians {
-                let text = fs::read_to_string(path)
-                    .map_err(|e| Exit::Usage(format!("{}: {e}", path.display())))?;
+                let text = read_text(path)?;
                 let bytes = BASE64_URL_SAFE_NO_PAD
                     .decode(text.trim())
                     .map_err(|_| Exit::Usage(format!("{}: not base64url", path.display())))?;

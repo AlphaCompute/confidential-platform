@@ -69,12 +69,8 @@ pub struct Upstream {
 }
 
 fn unpinned_client(timeout: Duration) -> Result<reqwest::Client, Error> {
-    let tls = alpha_client::tls::client_config(None, None, alpha_client::system_time_provider())
-        .map_err(|e| Error::internal(format!("report client tls: {e}")))?;
-    reqwest::Client::builder()
-        .tls_backend_preconfigured(tls)
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
+    alpha_client::pinned_client(None)
+        .map_err(|e| Error::internal(format!("report client tls: {e}")))?
         .tls_info(true)
         .timeout(timeout)
         .build()
@@ -82,16 +78,8 @@ fn unpinned_client(timeout: Duration) -> Result<reqwest::Client, Error> {
 }
 
 fn pinned_client(spki: &[u8]) -> Result<reqwest::Client, Error> {
-    let tls = alpha_client::tls::client_config(
-        Some(alpha_client::tls::Pin::Spki(spki.to_vec())),
-        None,
-        alpha_client::system_time_provider(),
-    )
-    .map_err(|e| Error::internal(format!("forwarding client tls: {e}")))?;
-    reqwest::Client::builder()
-        .tls_backend_preconfigured(tls)
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
+    alpha_client::pinned_client(Some(alpha_client::tls::Pin::Spki(spki.to_vec())))
+        .map_err(|e| Error::internal(format!("forwarding client tls: {e}")))?
         .timeout(COMPLETION_TIMEOUT)
         .build()
         .map_err(|e| Error::internal(format!("forwarding client: {e}")))

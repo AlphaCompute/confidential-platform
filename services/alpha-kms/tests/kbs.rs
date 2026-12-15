@@ -15,10 +15,9 @@ use aes_gcm::aead::{Aead, Payload};
 use aes_gcm::{Aes256Gcm, KeyInit};
 use std::sync::Arc;
 
+use alpha_client::log::rfc3339;
 use alpha_core::{AppId, ComposeHash, InitData, context};
 use alpha_kms::kbs::{self, Claims};
-use alpha_kms::keys::aead_seal;
-use alpha_kms::rfc3339;
 use base64::Engine;
 use base64::prelude::{BASE64_STANDARD, BASE64_URL_SAFE_NO_PAD};
 use common::*;
@@ -27,10 +26,6 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 const VALUE: &[u8] = br#"{"auths":{"registry.example":{"auth":"dXNlcjpwYXNz"}}}"#;
-
-fn kata_app() -> AppId {
-    "0199e000-0000-7000-8000-00000000a11d".parse().unwrap()
-}
 
 fn tee_secret() -> p256::SecretKey {
     p256::SecretKey::from_bytes(&[0x11u8; 32].into()).unwrap()
@@ -318,8 +313,8 @@ async fn capture_harness() -> Option<Harness> {
         "insert into intermediate_keys (purpose, wrapped, public_part) values
            ('tenant-kek-root', $1, null), ('ca', $2, $3)",
     )
-    .bind(aead_seal(&root, b"tenant-kek-root", &tenant_kek_root).unwrap())
-    .bind(aead_seal(&root, b"ca", &ca_key).unwrap())
+    .bind(alpha_crypto::aead_seal(&root, b"tenant-kek-root", &tenant_kek_root).unwrap())
+    .bind(alpha_crypto::aead_seal(&root, b"ca", &ca_key).unwrap())
     .bind(ca_cert)
     .execute(&pool)
     .await

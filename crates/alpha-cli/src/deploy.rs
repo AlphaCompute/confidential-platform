@@ -1,7 +1,7 @@
 //! `alpha deploy`: the tenant's YAML → `app-compose.json` in Phala's form → registered as a
 //! Revision under the admin key → shroud-go's deploy route under the organization's API key.
 
-use alpha_client::{Client, sign};
+use alpha_client::{Client, RevisionRegistered, sign};
 use alpha_core::{AppId, ComposeHash, KeyId, check_registration, context, phala};
 use ed25519_dalek::SigningKey;
 use reqwest::Method;
@@ -10,8 +10,7 @@ use serde_json::{Map, Value, json};
 use serde_yaml_ng::{Mapping, Value as Yaml};
 use std::time::{Duration, Instant};
 
-use crate::instances::{POLL, shroud_call};
-pub use crate::instances::{Shroud, wait_for_attestation};
+use crate::instances::{POLL, Shroud, shroud_call, wait_for_attestation};
 
 pub mod wrap;
 
@@ -71,12 +70,10 @@ pub struct Service {
     pub image: String,
     /// The container port that serves the App's Endpoint, published as the
     /// CVM's 443. Exactly one service declares it.
-    #[serde(default)]
     pub port: Option<u16>,
     /// What the image runs, when its entrypoint is not what the tenant wants.
     /// A string is a shell command, a list is an argv, as docker compose reads
     /// them; either way it is part of the compose and therefore measured.
-    #[serde(default)]
     pub command: Option<Yaml>,
     #[serde(default)]
     pub environment: Mapping,
@@ -305,20 +302,18 @@ pub fn kms_compose(app_id: AppId, image: &str, dev_root: bool) -> Result<String,
 /// Registers `revision`, then deploys it through shroud-go with `deploy` as the body unless
 /// `shroud` is `None` (`--register-only`), then waits for every copy to attest when `wait` is set.
 /// Registering is idempotent in the KMS, so a redeploy of a registered Revision passes.
-#[allow(clippy::too_many_arguments)]
 pub async fn deploy_revision(
     client: &Client,
     app_id: AppId,
     revision: Value,
     mut deploy: Map<String, Value>,
-    key_id: KeyId,
-    key: &SigningKey,
+    (key_id, key): (KeyId, &SigningKey),
     shroud: Option<&Shroud>,
     wait: Option<(Duration, &str)>,
 ) -> Result<Value, String> {
     let signed = sign(context::REVISION, revision, key_id, key).map_err(|e| e.to_string())?;
-    let revision = client
-        .register_revision(&signed)
+    let revision: RevisionRegistered = client
+        .request(Method::POST, "/v1/revisions", Some(&json!(signed)))
         .await
         .map_err(|e| e.to_string())?;
     let Some(shroud) = shroud else {
@@ -428,7 +423,7 @@ async fn copy_url(
 #[cfg(test)]
 mod tests {
     use std::fs;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     use super::*;
 
@@ -436,20 +431,23 @@ mod tests {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/manifest/05-deploy")
     }
 
-    #[test]
-    fn generator_reproduces_the_vector() {
-        let spec = parse(&fs::read_to_string(vector().join("app.yaml")).unwrap()).unwrap();
-        let expected = fs::read_to_string(vector().join("app-compose.json")).unwrap();
+    fn reproduce(dir: &Path) -> String {
+        let spec = parse(&fs::read_to_string(dir.join("app.yaml")).unwrap()).unwrap();
+        let expected = fs::read_to_string(dir.join("app-compose.json")).unwrap();
         let compose = compose(&spec).unwrap();
         assert_eq!(compose, expected);
         let expected_hash: Value =
-            serde_json::from_str(&fs::read_to_string(vector().join("expected.json")).unwrap())
-                .unwrap();
+            serde_json::from_str(&fs::read_to_string(dir.join("expected.json")).unwrap()).unwrap();
         assert_eq!(
             alpha_core::compose_hash(&compose).to_string(),
             expected_hash["compose_hash"]
         );
-        let yaml = docker_compose_file(&spec).unwrap();
+        docker_compose_file(&spec).unwrap()
+    }
+
+    #[test]
+    fn generator_reproduces_the_vector() {
+        let yaml = reproduce(&vector());
         let runtime_at = yaml.find("  alpha-runtime:").unwrap();
         assert!(
             yaml.find("  app:").unwrap() < runtime_at,
@@ -466,17 +464,7 @@ mod tests {
     #[test]
     fn generator_reproduces_the_docker_vector() {
         let dir = vector().with_file_name("07-deploy-docker");
-        let spec = parse(&fs::read_to_string(dir.join("app.yaml")).unwrap()).unwrap();
-        let expected = fs::read_to_string(dir.join("app-compose.json")).unwrap();
-        let compose = compose(&spec).unwrap();
-        assert_eq!(compose, expected);
-        let expected_hash: Value =
-            serde_json::from_str(&fs::read_to_string(dir.join("expected.json")).unwrap()).unwrap();
-        assert_eq!(
-            alpha_core::compose_hash(&compose).to_string(),
-            expected_hash["compose_hash"]
-        );
-        let yaml = docker_compose_file(&spec).unwrap();
+        let yaml = reproduce(&dir);
         let runtime_at = yaml.find("  alpha-runtime:").unwrap();
         let docker_at = yaml.find(DOCKER_SOCKET_VOLUME).unwrap();
         assert!(

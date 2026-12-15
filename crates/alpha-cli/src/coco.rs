@@ -131,11 +131,7 @@ pub fn parse(bytes: &[u8]) -> Result<Pod, String> {
             Some(_) => return Err(format!("spec.{list}: not a list")),
         };
         for container in containers {
-            if container
-                .get("env")
-                .and_then(Yaml::as_sequence)
-                .into_iter()
-                .flatten()
+            if env_entries(container.get("env"))
                 .any(|e| e.get("name").and_then(Yaml::as_str) == Some("HOSTNAME"))
             {
                 return Err(format!(
@@ -146,12 +142,7 @@ pub fn parse(bytes: &[u8]) -> Result<Pod, String> {
             // from, and writes the rest (fieldRef, resourceFieldRef) as placeholders such as
             // `$(pod-ip)` that our rules never find among the variables the node sends.
             let refers = container.get("envFrom").is_some()
-                || container
-                    .get("env")
-                    .and_then(Yaml::as_sequence)
-                    .into_iter()
-                    .flatten()
-                    .any(|e| e.get("valueFrom").is_some());
+                || env_entries(container.get("env")).any(|e| e.get("valueFrom").is_some());
             if refers {
                 return Err(format!(
                     "{list}: envFrom and env valueFrom are unsupported; write the values into env"
@@ -196,6 +187,10 @@ pub fn parse(bytes: &[u8]) -> Result<Pod, String> {
 /// The platform replaces a copy only once the new pod is Ready, and `alpha-runtime` answers
 /// `/ready` only while its KMS leaf is current, so Ready means attested now. kubelet probes HTTP
 /// from the host, not through the agent, so the policy and the Revision stay the same.
+fn env_entries(env: Option<&Yaml>) -> impl Iterator<Item = &Yaml> {
+    env.and_then(Yaml::as_sequence).into_iter().flatten()
+}
+
 fn add_readiness_probe(pod: &mut Mapping) {
     let Some(Yaml::Sequence(containers)) = pod.get_mut("containers") else {
         return;
@@ -209,11 +204,7 @@ fn add_readiness_probe(pod: &mut Mapping) {
         {
             continue;
         }
-        let serves_tls = container
-            .get("env")
-            .and_then(Yaml::as_sequence)
-            .into_iter()
-            .flatten()
+        let serves_tls = env_entries(container.get("env"))
             .any(|e| e.get("name").and_then(Yaml::as_str) == Some("ALPHACOMPUTE_TLS_UPSTREAM"));
         if serves_tls {
             let get = Mapping::from_iter([
@@ -293,7 +284,7 @@ impl Kata {
     pub fn genpolicy(&self, pod: &Pod) -> Result<String, String> {
         let dir = std::env::temp_dir().join(format!(
             "alpha-coco-{}",
-            hex::encode(crate::random::<16>()?)
+            hex::encode(alpha_crypto::random::<16>().map_err(|e| e.to_string())?)
         ));
         fs::DirBuilder::new()
             .mode(0o700)
@@ -510,15 +501,26 @@ mod tests {
     const EXPECTED: &str = include_str!("../../../testdata/coco/expected.json");
     const APP_ID: &str = "01a133a7-0246-7786-915d-e8306b2d57b3";
 
-    fn render_golden() -> Rendered {
+    fn render_pod(pod: &str, policy: &str) -> Rendered {
         render(
-            parse(POD.as_bytes()).unwrap(),
+            parse(pod.as_bytes()).unwrap(),
             APP_ID.parse().unwrap(),
-            GENPOLICY,
+            policy,
             None,
             None,
         )
         .unwrap()
+    }
+
+    fn render_golden() -> Rendered {
+        render_pod(POD, GENPOLICY)
+    }
+
+    fn pinned_policy(rendered: &Rendered) -> alpha_core::KataPolicy {
+        alpha_core::KataPolicy {
+            rules_sha256: rendered.rules_sha256.parse().unwrap(),
+            data_sha256: rendered.policy_data_sha256.parse().unwrap(),
+        }
     }
 
     #[test]
@@ -572,10 +574,7 @@ mod tests {
         .unwrap();
         let expected: Value = serde_json::from_str(EXPECTED).unwrap();
         assert_ne!(rendered.revision.to_string(), expected["revision"]);
-        let pinned = alpha_core::KataPolicy {
-            rules_sha256: rendered.rules_sha256.parse().unwrap(),
-            data_sha256: rendered.policy_data_sha256.parse().unwrap(),
-        };
+        let pinned = pinned_policy(&rendered);
         let init_data = InitData::parse(rendered.init_data).unwrap();
         init_data.check_policy(&pinned, pem).unwrap();
         assert!(init_data.check_policy(&pinned, "other").is_err());
@@ -618,10 +617,7 @@ mod tests {
         assert!(rendered.init_data.contains(&format!(
             "image_pull_proxy = {{ https_proxy = \"{proxy}\" }}"
         )));
-        let pinned = alpha_core::KataPolicy {
-            rules_sha256: rendered.rules_sha256.parse().unwrap(),
-            data_sha256: rendered.policy_data_sha256.parse().unwrap(),
-        };
+        let pinned = pinned_policy(&rendered);
         let init_data = InitData::parse(rendered.init_data).unwrap();
         init_data.check_policy(&pinned, pem).unwrap();
         assert_eq!(init_data.registry_credential(), None);
@@ -827,7 +823,7 @@ mod tests {
     fn refuses_a_genpolicy_that_is_not_the_release_build() {
         let dir = std::env::temp_dir().join(format!(
             "alpha-coco-test-{}",
-            hex::encode(crate::random::<8>().unwrap())
+            hex::encode(alpha_crypto::random::<8>().unwrap())
         ));
         fs::create_dir_all(dir.join("bin")).unwrap();
         fs::write(dir.join("bin/genpolicy"), b"#!/bin/sh\n").unwrap();
@@ -902,14 +898,7 @@ mod tests {
 
     #[test]
     fn docker_in_kata_pod_runs_under_the_pinned_policy() {
-        let rendered = render(
-            parse(DIND_POD.as_bytes()).unwrap(),
-            APP_ID.parse().unwrap(),
-            DIND_GENPOLICY,
-            None,
-            None,
-        )
-        .unwrap();
+        let rendered = render_pod(DIND_POD, DIND_GENPOLICY);
         let golden: Value = serde_json::from_str(EXPECTED).unwrap();
         assert_eq!(
             rendered.policy_data_sha256,
@@ -1248,14 +1237,7 @@ mod tests {
 
     #[test]
     fn b300_pod_renders_and_launches_under_the_pinned_policy() {
-        let rendered = render(
-            parse(B300_POD.as_bytes()).unwrap(),
-            APP_ID.parse().unwrap(),
-            B300_GENPOLICY,
-            None,
-            None,
-        )
-        .unwrap();
+        let rendered = render_pod(B300_POD, B300_GENPOLICY);
         let golden: Value = serde_json::from_str(EXPECTED).unwrap();
         assert_eq!(
             rendered.policy_data_sha256,

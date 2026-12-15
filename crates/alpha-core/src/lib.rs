@@ -41,6 +41,27 @@ pub struct NamedSignature {
     pub signature: String,
 }
 
+/// A presented bearer against the expected one, compared by SHA-256 digest in constant time so
+/// neither the value nor its length shows in the timing. An empty expected bearer matches nothing:
+/// a Secret stored empty must not open the route to an empty token.
+pub fn bearer_matches(presented: &[u8], expected: &[u8]) -> bool {
+    use sha2::{Digest, Sha256};
+    if expected.is_empty() {
+        return false;
+    }
+    let (a, b) = (Sha256::digest(presented), Sha256::digest(expected));
+    a.iter()
+        .zip(b.iter())
+        .fold(0u8, |diff, (x, y)| diff | (x ^ y))
+        == 0
+}
+
+/// The service the runtime proxies to, reached by name over the compose network: a key purpose
+/// whose dot-separated labels are 1 to 63 bytes, as DNS requires.
+pub fn is_upstream_host(name: &str) -> bool {
+    is_key_purpose(name) && name.split('.').all(|l| !l.is_empty() && l.len() <= 63)
+}
+
 /// The name of a key an App derives: 1 to 64 lowercase ASCII letters, digits, `.`, `_` or `-`,
 /// starting with a letter or digit, so it is safe as a path segment.
 pub fn is_key_purpose(purpose: &str) -> bool {
@@ -101,6 +122,32 @@ fn is_segment(name: &str, max: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bearer_matches_only_itself() {
+        assert!(bearer_matches(b"right", b"right"));
+        assert!(!bearer_matches(b"right", b"wrong"));
+        assert!(!bearer_matches(b"right", b"right-longer"));
+        assert!(!bearer_matches(b"", b"right"));
+    }
+
+    #[test]
+    fn an_empty_expected_bearer_matches_nothing() {
+        assert!(!bearer_matches(b"", b""));
+        assert!(!bearer_matches(b"right", b""));
+    }
+
+    #[test]
+    fn an_upstream_host_has_dns_labels() {
+        let label = "a".repeat(63);
+        for ok in ["web", "a.b", "my_db-1", label.as_str()] {
+            assert!(is_upstream_host(ok), "{ok:?}");
+        }
+        let long_label = "a".repeat(64);
+        for bad in ["", "a..b", "a.", long_label.as_str(), "Web"] {
+            assert!(!is_upstream_host(bad), "{bad:?}");
+        }
+    }
 
     #[test]
     fn key_purpose_is_a_bounded_lowercase_path_segment() {

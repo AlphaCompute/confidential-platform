@@ -11,14 +11,12 @@ use alpha_client::{
     BootstrapBody, BootstrapRequest, Client, NodeEvidence, Pin, UnsealReply, UnsealRequest,
     fetch_node_evidence,
 };
-use alpha_crypto::{INFO_NODE_BOOTSTRAP, INFO_UNSEAL_SHARE, PublicKey, Sealed};
+use alpha_crypto::{INFO_NODE_BOOTSTRAP, INFO_UNSEAL_SHARE, PublicKey, Sealed, random};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use alpha_channel::sha256_label;
-
-use crate::random;
 
 /// A node the CLI may seal to: its attested runtime key and X-Wing key.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -83,7 +81,7 @@ pub async fn attested_node(
     remembered_version: Option<u64>,
     now: SystemTime,
 ) -> Result<(NodeIdentity, Client), String> {
-    let nonce = random::<32>()?;
+    let nonce = random::<32>().map_err(|e| e.to_string())?;
     let (evidence, server_spki) = fetch_node_evidence(endpoint, &nonce)
         .await
         .map_err(|e| e.to_string())?;
@@ -166,12 +164,9 @@ pub async fn bootstrap(
         &serde_json::to_vec(&body).map_err(|e| e.to_string())?,
     )
     .map_err(|e| e.to_string())?;
-    let reply = client
-        .bootstrap(&BootstrapRequest { body_hpke })
+    let payload = client
+        .bootstrap(&BootstrapRequest { body_hpke }, &node.runtime_spki)
         .await
-        .map_err(|e| e.to_string())?;
-    let payload = reply
-        .verify(&node.runtime_spki)
         .map_err(|e| e.to_string())?;
     if payload.shares_hpke.len() != 3 {
         return Err(format!(

@@ -1,8 +1,6 @@
 //! `org_key`, `anchor_check` and `app_key`, the two AES-256-GCM shapes, signature objects
 //! (Ed25519 and passkey), and the chain walk from a key to its organization's anchor.
 
-use aes_gcm::aead::{Aead, KeyInit, Payload};
-use aes_gcm::{Aes256Gcm, Nonce};
 use alpha_core::{AppId, OrgId, Signer, signing_digest};
 use base64::Engine;
 use base64::prelude::{BASE64_STANDARD, BASE64_URL_SAFE_NO_PAD};
@@ -97,29 +95,6 @@ pub fn scram_verifier(password: &str, salt: &[u8]) -> Result<String, ApiError> {
         BASE64_STANDARD.encode(stored_key),
         BASE64_STANDARD.encode(server_key),
     ))
-}
-
-/// `nonce(12) ‖ AES-256-GCM(key, plaintext, aad)`.
-pub fn aead_seal(key: &[u8; 32], aad: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, ApiError> {
-    let nonce = crate::random::<12>()?;
-    let ct = Aes256Gcm::new(key.into())
-        .encrypt(
-            &Nonce::from(nonce),
-            Payload {
-                msg: plaintext,
-                aad,
-            },
-        )
-        .map_err(|_| ApiError::internal("aead: encryption failed"))?;
-    Ok([nonce.as_slice(), &ct].concat())
-}
-
-pub fn aead_open(key: &[u8; 32], aad: &[u8], blob: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
-    let (nonce, ct) = blob.split_at_checked(12)?;
-    Aes256Gcm::new(key.into())
-        .decrypt(&Nonce::try_from(nonce).ok()?, Payload { msg: ct, aad })
-        .ok()
-        .map(Zeroizing::new)
 }
 
 /// The database is untrusted storage: a Secret's ciphertext opens only beside the document its
@@ -270,22 +245,20 @@ fn verify_registration(
     parent: &KeyRow,
     signer: Option<&Signer>,
 ) -> Result<(), ApiError> {
-    let invalid = |m: &str| ApiError::signature_invalid(m.to_owned());
     let signature = registration_signature(child)?;
     if signature.key_id.map(Uuid::from) != Some(parent.id) {
-        return Err(invalid(
+        return Err(ApiError::signature_invalid(
             "a key in the chain was not registered by its parent",
         ));
     }
-    verify_document_spki(child)?;
-    let digest = signing_digest(alpha_core::context::PRINCIPAL_KEY, &child.document)
-        .map_err(|e| invalid(&format!("registration document: {e}")))?;
-    verify_signature(&parent.public_key, &digest, &signature, signer).map_err(|e| {
-        invalid(&format!(
-            "a key in the chain has a bad registration signature: {}",
-            e.message
-        ))
-    })
+    verify_document(
+        child,
+        &signature,
+        &parent.public_key,
+        alpha_core::context::PRINCIPAL_KEY,
+        "a key in the chain",
+        signer,
+    )
 }
 
 /// The root key's registration is signed by the key it carries, under its own context and with
@@ -297,7 +270,6 @@ fn verify_self_registration(root: &KeyRow, signer: Option<&Signer>) -> Result<()
     if signature.key_id.is_some() {
         return Err(invalid("the root key's registration names a signer"));
     }
-    verify_document_spki(root)?;
     let claimed = root
         .document
         .get("org_id")
@@ -308,11 +280,31 @@ fn verify_self_registration(root: &KeyRow, signer: Option<&Signer>) -> Result<()
             "the root key is registered to another organization",
         ));
     }
-    let digest = signing_digest(alpha_core::context::ORG_ROOT_KEY, &root.document)
+    verify_document(
+        root,
+        &signature,
+        &root.public_key,
+        alpha_core::context::ORG_ROOT_KEY,
+        "the root key",
+        signer,
+    )
+}
+
+fn verify_document(
+    row: &KeyRow,
+    signature: &SignatureObject,
+    verifier_spki: &[u8],
+    context: &str,
+    who: &str,
+    signer: Option<&Signer>,
+) -> Result<(), ApiError> {
+    let invalid = |m: &str| ApiError::signature_invalid(m.to_owned());
+    verify_document_spki(row)?;
+    let digest = signing_digest(context, &row.document)
         .map_err(|e| invalid(&format!("registration document: {e}")))?;
-    verify_signature(&root.public_key, &digest, &signature, signer).map_err(|e| {
+    verify_signature(verifier_spki, &digest, signature, signer).map_err(|e| {
         invalid(&format!(
-            "the root key has a bad registration signature: {}",
+            "{who} has a bad registration signature: {}",
             e.message
         ))
     })
@@ -487,16 +479,6 @@ mod tests {
         assert_ne!(*a, *app_key(&org_key, AppId::mint(), "connectors").unwrap());
         assert_ne!(*a, *app_key(&org_key, app, "connector").unwrap());
         assert_ne!(*a, *app_key(&[8; 32], app, "connectors").unwrap());
-    }
-
-    #[test]
-    fn aead_round_trip_binds_aad() {
-        let key = [9u8; 32];
-        let blob = aead_seal(&key, b"aad", b"value").unwrap();
-        assert_eq!(aead_open(&key, b"aad", &blob).unwrap().as_slice(), b"value");
-        assert!(aead_open(&key, b"other", &blob).is_none());
-        assert!(aead_open(&[0; 32], b"aad", &blob).is_none());
-        assert!(aead_open(&key, b"aad", &blob[..5]).is_none());
     }
 
     #[test]

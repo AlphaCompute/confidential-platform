@@ -14,8 +14,8 @@ mod common;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use alpha_cli::deploy::Shroud;
 use alpha_cli::instances;
+use alpha_cli::instances::Shroud;
 use alpha_core::{AppId, ComposeHash, compose_hash};
 use axum::http::{HeaderMap, Method, Uri};
 use common::Ca;

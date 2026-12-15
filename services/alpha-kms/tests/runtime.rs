@@ -20,11 +20,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use alpha_client::log::rfc3339;
 use alpha_client::runtime::RuntimeSocket;
 use alpha_client::tls::{self, Pin};
 use alpha_client::{Client, Error as ClientError};
 use alpha_core::{AppId, ComposeHash, KeyId, context};
-use alpha_kms::{certs, rfc3339};
+use alpha_kms::certs;
 use alpha_runtime::{
     Config, Delivery, Error, EvidenceSource, Exit, KmsRevisions, Runtime, Secrets, proxy,
 };

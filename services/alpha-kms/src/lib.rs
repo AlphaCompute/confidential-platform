@@ -49,7 +49,6 @@ pub struct Config {
     pub substrate: alpha_tsm::Substrate,
     pub kms_endpoints: Vec<String>,
     pub platform_document_url: String,
-    pub nvidia_ocsp_url: String,
     #[cfg(feature = "dev-root")]
     pub dev_root_kek: Option<Zeroizing<[u8; 32]>>,
 }
@@ -68,8 +67,6 @@ impl Config {
                 .filter(|s| !s.is_empty())
                 .collect(),
             platform_document_url: env("ALPHACOMPUTE_PLATFORM_DOCUMENT_URL")?,
-            nvidia_ocsp_url: env("ALPHACOMPUTE_NVIDIA_OCSP_URL")
-                .unwrap_or_else(|_| alpha_client::NVIDIA_OCSP_URL.to_owned()),
             #[cfg(feature = "dev-root")]
             dev_root_kek: std::env::var("ALPHACOMPUTE_KMS_DEV_ROOT_KEK")
                 .ok()
@@ -149,8 +146,10 @@ impl Node {
         compose_hash: ComposeHash,
         release_keys: alpha_client::platform::ReleaseKeys,
     ) -> Result<Arc<Self>, String> {
-        let runtime_key = SigningKey::from_bytes((&random::<32>().map_err(|e| e.message)?).into())
-            .map_err(|e| format!("runtime key: {e}"))?;
+        let runtime_key = SigningKey::from_bytes(
+            (&alpha_crypto::random::<32>().map_err(|e| e.to_string())?).into(),
+        )
+        .map_err(|e| format!("runtime key: {e}"))?;
         let runtime_spki = runtime_key
             .verifying_key()
             .to_public_key_der()
@@ -200,8 +199,16 @@ impl Node {
         &self.config.kms_endpoints
     }
 
-    pub(crate) fn platform_document_url(&self) -> &str {
-        &self.config.platform_document_url
+    pub(crate) async fn fetch_platform(
+        &self,
+    ) -> Result<(alpha_client::platform::SignedDocument, PlatformDocument), alpha_client::Error>
+    {
+        alpha_client::platform::fetch_verified(
+            &self.config.platform_document_url,
+            &self.release_keys,
+            || self.now(),
+        )
+        .await
     }
 
     pub(crate) fn verify_platform(
@@ -409,19 +416,9 @@ async fn ready(State(node): State<Arc<Node>>) -> Response {
     axum::Json(serde_json::json!({ "sealed": false })).into_response()
 }
 
-pub fn random<const N: usize>() -> Result<[u8; N], ApiError> {
-    let mut out = [0u8; N];
-    getrandom::fill(&mut out).map_err(|e| ApiError::internal(format!("rng: {e}")))?;
-    Ok(out)
-}
-
 pub fn later(now: SystemTime, by: std::time::Duration) -> Result<SystemTime, ApiError> {
     now.checked_add(by)
         .ok_or_else(|| ApiError::internal("time overflows the clock"))
-}
-
-pub fn rfc3339(t: impl Into<chrono::DateTime<chrono::Utc>>) -> String {
-    t.into().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
 }
 
 pub async fn migrate(pool: &PgPool) -> Result<(), sqlx::migrate::MigrateError> {

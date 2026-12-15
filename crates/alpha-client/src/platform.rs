@@ -27,9 +27,22 @@ pub fn verify(
 /// The document is a few kilobytes and grows by one entry per machine shape.
 const DOCUMENT_CAP: usize = 1 << 20;
 
-/// Unverified: the caller verifies. Redirects are followed, as a release artifact host may
-/// redirect; the signature, not the host, is what is trusted.
-pub async fn fetch_signed(url: &str) -> Result<SignedDocument, Error> {
+/// The document at `url` with its signatures checked as [`verify`] does. Redirects are followed,
+/// as a release artifact host may redirect; the signature, not the host, is what is trusted.
+///
+/// # Errors
+/// Fails when the document cannot be fetched or does not verify.
+pub async fn fetch_verified(
+    url: &str,
+    keys: &ReleaseKeys,
+    now: impl FnOnce() -> SystemTime,
+) -> Result<(SignedDocument, PlatformDocument), Error> {
+    let signed = fetch_signed(url).await?;
+    let document = verify(&signed, keys, now())?;
+    Ok((signed, document))
+}
+
+async fn fetch_signed(url: &str) -> Result<SignedDocument, Error> {
     let fetch_failed = |e: String| Error::Connect(format!("platform document fetch: {e}"));
     let http = crate::http()
         .build()

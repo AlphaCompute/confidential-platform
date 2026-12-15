@@ -7,7 +7,7 @@ use alpha_attest::{InstanceEvidence, report_data};
 use alpha_client::tls::PeerCerts;
 use alpha_client::{Client, Identity, JoinRequest, NodeEvidence, Pin, UnsealRequest};
 use alpha_core::{context, signing_digest};
-use alpha_crypto::{INFO_NODE_BOOTSTRAP, INFO_UNSEAL_SHARE, Sealed};
+use alpha_crypto::{INFO_NODE_BOOTSTRAP, INFO_UNSEAL_SHARE, Sealed, aead_open, aead_seal, random};
 use axum::Json;
 use axum::extract::{Extension, Query, State};
 use base64::Engine;
@@ -23,8 +23,8 @@ use crate::audit;
 use crate::body::Body;
 use crate::error::ApiError;
 use crate::instance::{check_nonce, decode32};
-use crate::keys::{self, aead_open, aead_seal};
-use crate::{Intermediates, Node, Phase, certs, random};
+use crate::keys;
+use crate::{Intermediates, Node, Phase, certs};
 
 fn runtime_spki_sha256(node: &Node) -> [u8; 32] {
     Sha256::digest(&node.runtime_spki).into()
@@ -50,7 +50,7 @@ pub async fn evidence(
     }))
 }
 
-pub use alpha_client::{BootstrapBody, BootstrapRequest};
+use alpha_client::{BootstrapBody, BootstrapRequest};
 
 pub async fn bootstrap(
     State(node): State<Arc<Node>>,
@@ -380,35 +380,22 @@ async fn join_via(
     endpoint: &str,
     pinned_version: u64,
 ) -> Result<(), ApiError> {
-    let http = |e: alpha_client::Error| ApiError::internal(format!("join: {e}"));
-    let nonce_text = client.attest_nonce().await.map_err(http)?.nonce;
-    let nonce = decode32("nonce", &nonce_text)?;
-    if !node.is_kata() {
-        audit::node(
-            "node.join.request",
-            "ok",
-            json!({ "runtime_pubkey_sha256": keys::sha256_hex(&node.runtime_spki), "endpoint": endpoint }),
-        )
-        .insert(node.executor())
-        .await?;
-    }
     let xwing = node.xwing_public();
-    let rd = report_data(&node.runtime_spki, &nonce, Some(xwing.as_bytes()));
     let reply = client
-        .join(&JoinRequest {
-            nonce: nonce_text,
-            evidence: node.evidence(&rd)?,
-            xwing_pubkey: xwing,
+        .join(xwing.clone(), async |nonce| {
+            if !node.is_kata() {
+                audit::node(
+                    "node.join.request",
+                    "ok",
+                    json!({ "runtime_pubkey_sha256": keys::sha256_hex(&node.runtime_spki), "endpoint": endpoint }),
+                )
+                .insert(node.executor())
+                .await?;
+            }
+            let rd = report_data(&node.runtime_spki, &nonce, Some(xwing.as_bytes()));
+            node.evidence(&rd)
         })
-        .await
-        .map_err(http)?;
-    let field = |name: &str, text: &str| {
-        alpha_client::decode(name, text).map_err(|e| ApiError::internal(format!("join reply: {e}")))
-    };
-    let tenant_kek_root = Zeroizing::new(
-        <[u8; 32]>::try_from(field("tenant_kek_root", &reply.tenant_kek_root)?.as_slice())
-            .map_err(|_| ApiError::internal("join reply: tenant_kek_root"))?,
-    );
+        .await?;
     if node.is_kata() {
         let password = reply
             .database_password
@@ -424,9 +411,9 @@ async fn join_via(
         }
     }
     node.start_serving(Intermediates {
-        tenant_kek_root,
-        ca_key_der: Zeroizing::new(field("ca_key", &reply.ca_key)?),
-        ca_cert_der: field("ca_cert", &reply.ca_cert)?,
+        tenant_kek_root: reply.tenant_kek_root,
+        ca_key_der: reply.ca_key,
+        ca_cert_der: reply.ca_cert,
     })?;
     on_database(node).await;
     Ok(())
@@ -440,13 +427,17 @@ fn join_client(
     kms_ca_pem: &str,
     revisions: &[alpha_attest::KmsRevision],
 ) -> Result<Client, ApiError> {
-    let internal = |e: alpha_client::Error| ApiError::internal(e.to_string());
-    let ca = alpha_client::tls::cert_from_pem(kms_ca_pem).map_err(internal)?;
+    let ca = alpha_client::tls::cert_from_pem(kms_ca_pem)?;
     let pin = Pin::CaAndRevisions(ca, revisions.iter().map(|r| r.compose_hash).collect());
     let cert = certs::self_signed(&certs::key_pair(node.runtime_pkcs8())?, node.now())?;
     let identity = Identity {
         chain: vec![cert],
         pkcs8: node.runtime_pkcs8().to_vec(),
     };
-    Client::with_identity(vec![endpoint.to_owned()], pin, Some(identity)).map_err(internal)
+    Ok(Client::configured(
+        vec![endpoint.to_owned()],
+        pin,
+        Some(identity),
+        alpha_client::system_time_provider(),
+    )?)
 }

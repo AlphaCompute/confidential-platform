@@ -1,15 +1,10 @@
-//! Thin entrypoint: attest, read this Instance's identity and its Secrets (the provider key only
-//! when some model goes to the external provider), migrate the front's own database, then serve the `/v1` routes over TLS on
-//! `:8443` until SIGTERM, refreshing the leaf and the Secrets every five minutes. A failed read of the Secrets is retried; a lost identity ends the process: the
-//! runtime is gone when the Revision is revoked, and the front must not go on serving with what
-//! it read before. `alpha-inference migrate` stops after the migration. All logic lives in `run`, which maps every error to a non-zero exit and never
-//! panics.
+//! Thin entrypoint: attest, read the Secrets, migrate the database, then serve `/v1` over TLS on `:8443` until SIGTERM.
+//! All logic lives in `run`, which maps every error to a non-zero exit and never panics.
 
 use std::sync::Arc;
 use std::time::Duration;
 
-use alpha_client::runtime::{RuntimeSocket, refresh_forever};
-use alpha_client::tls::{InstanceCert, kms_ca, mtls_server_config, serve};
+use alpha_client::runtime::{Clients, Instance, RuntimeSocket};
 use alpha_inference::{
     AppState, COMPLETION_TIMEOUT, Config, Error, Secrets, Upstream, keys, org_models, own, router,
 };
@@ -36,13 +31,7 @@ async fn main() {
 
 async fn read_secrets(runtime: &RuntimeSocket, external: bool) -> Result<Secrets, Error> {
     let provider_key = if external {
-        let key = runtime
-            .secret("redpill-api-key")
-            .await
-            .map_err(|e| Error::internal(format!("secret redpill-api-key: {e}")))?;
-        Some(Zeroizing::new(String::from_utf8(key.to_vec()).map_err(
-            |_| Error::internal("redpill-api-key is not utf8"),
-        )?))
+        Some(secret_text(runtime, "redpill-api-key").await?)
     } else {
         None
     };
@@ -60,23 +49,19 @@ async fn secret(runtime: &RuntimeSocket, name: &str) -> Result<Zeroizing<Vec<u8>
         .map_err(|e| Error::internal(format!("secret {name}: {e}")))
 }
 
+async fn secret_text(runtime: &RuntimeSocket, name: &str) -> Result<Zeroizing<String>, Error> {
+    String::from_utf8(secret(runtime, name).await?.to_vec())
+        .map(Zeroizing::new)
+        .map_err(|_| Error::internal(format!("{name} is not utf8")))
+}
+
 async fn run() -> Result<(), Error> {
     let config = Config::from_env()?;
-    let runtime = RuntimeSocket::default();
-
-    runtime.wait_attested().await;
-    let identity = runtime
-        .identity()
+    let instance = Instance::attested(RuntimeSocket::default())
         .await
-        .map_err(|e| Error::internal(format!("identity: {e}")))?;
-    alpha_client::info!(
-        "attested",
-        app_id = identity.app_id,
-        revision = &identity.compose_hash,
-    );
-    let database_url =
-        String::from_utf8(secret(&runtime, "inference-database-url").await?.to_vec())
-            .map_err(|_| Error::internal("inference-database-url is not utf8"))?;
+        .map_err(|e| Error::internal(e.to_string()))?;
+    let runtime = instance.socket();
+    let database_url = secret_text(runtime, "inference-database-url").await?;
     let pool = PgPoolOptions::new()
         .max_connections(8)
         .connect(&database_url)
@@ -93,16 +78,15 @@ async fn run() -> Result<(), Error> {
         .await
         .map_err(|e| Error::internal(format!("key {}: {e}", keys::KEY_PURPOSE)))?;
 
-    let cert =
-        Arc::new(InstanceCert::new(&identity).map_err(|e| Error::internal(format!("tls: {e}")))?);
-    let kms_ca = kms_ca(&identity).map_err(|e| Error::internal(format!("kms ca: {e}")))?;
-    let tls_config = mtls_server_config(cert.clone(), kms_ca.clone())
-        .map_err(|e| Error::internal(format!("tls: {e}")))?;
-
-    let secrets = read_secrets(&runtime, config.external.is_some()).await?;
+    let secrets = read_secrets(runtime, config.external.is_some()).await?;
     let upstream = Upstream::new(&config)?;
-    let own = own::servers(&config.own, &kms_ca, cert.clone(), COMPLETION_TIMEOUT)?;
-    let org_clients = org_models::Clients::new(kms_ca, cert.clone());
+    let own = own::servers(
+        &config.own,
+        instance.kms_ca(),
+        instance.cert().clone(),
+        COMPLETION_TIMEOUT,
+    )?;
+    let org_clients = org_models::Clients::new(instance.kms_ca().clone(), instance.cert().clone());
     let state = Arc::new(AppState {
         config,
         secrets: parking_lot::RwLock::new(secrets),
@@ -122,19 +106,10 @@ async fn run() -> Result<(), Error> {
         .await
         .map_err(|e| Error::internal(format!("bind :{PORT}: {e}")))?;
 
-    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-        .map_err(|e| Error::internal(format!("sigterm: {e}")))?;
-    let mut outcome = Ok(());
-    serve(listener, tls_config, app, async {
-        tokio::select! {
-            _ = term.recv() => {}
-            _ = tokio::signal::ctrl_c() => {}
-            failed = refresh_forever(&runtime, &cert, |_| refresh(&runtime, &state)) => {
-                outcome = Err(Error::internal(format!("refresh: {failed}")));
-            }
-        }
-    })
-    .await;
+    let outcome = instance
+        .serve(listener, Clients::Kms, app, |_| refresh(runtime, &state))
+        .await
+        .map_err(|e| Error::internal(e.to_string()));
     state.usage_tasks.close();
     if tokio::time::timeout(USAGE_DRAIN, state.usage_tasks.wait())
         .await

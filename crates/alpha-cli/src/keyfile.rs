@@ -6,14 +6,13 @@ use std::path::Path;
 
 use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::{Aes256Gcm, Nonce};
+use alpha_crypto::random;
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use ed25519_dalek::SigningKey;
 use ed25519_dalek::pkcs8::EncodePublicKey;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
-
-use crate::random;
 
 pub const FORMAT: &str = "alphacompute-key/1";
 
@@ -54,19 +53,18 @@ struct Kdf {
     salt: String,
 }
 
-#[allow(clippy::large_enum_variant)]
 pub enum Key {
-    Ed25519(SigningKey),
-    XWing(alpha_crypto::PrivateKey),
+    Ed25519(Box<SigningKey>),
+    XWing(Box<alpha_crypto::PrivateKey>),
 }
 
 impl Key {
     pub fn from_seed(algorithm: Algorithm, seed: &[u8; 32]) -> Result<Self, String> {
         Ok(match algorithm {
-            Algorithm::Ed25519 => Self::Ed25519(SigningKey::from_bytes(seed)),
-            Algorithm::XWing => {
-                Self::XWing(alpha_crypto::PrivateKey::from_seed(*seed).map_err(|e| e.to_string())?)
-            }
+            Algorithm::Ed25519 => Self::Ed25519(Box::new(SigningKey::from_bytes(seed))),
+            Algorithm::XWing => Self::XWing(Box::new(
+                alpha_crypto::PrivateKey::from_seed(*seed).map_err(|e| e.to_string())?,
+            )),
         })
     }
 
@@ -85,14 +83,14 @@ impl Key {
 
     pub fn ed25519(self) -> Result<SigningKey, String> {
         match self {
-            Self::Ed25519(key) => Ok(key),
+            Self::Ed25519(key) => Ok(*key),
             Self::XWing(_) => Err("key file holds an X-Wing key, not an Ed25519 admin key".into()),
         }
     }
 
     pub fn xwing(self) -> Result<alpha_crypto::PrivateKey, String> {
         match self {
-            Self::XWing(key) => Ok(key),
+            Self::XWing(key) => Ok(*key),
             Self::Ed25519(_) => {
                 Err("key file holds an Ed25519 key, not an X-Wing custodian key".into())
             }
@@ -116,16 +114,16 @@ fn derive(passphrase: &[u8], kdf: &Kdf) -> Result<Zeroizing<[u8; 32]>, String> {
 }
 
 pub fn generate(algorithm: Algorithm, path: &Path, passphrase: &[u8]) -> Result<Key, String> {
-    let seed = Zeroizing::new(random::<32>()?);
+    let seed = Zeroizing::new(random::<32>().map_err(|e| e.to_string())?);
     let kdf = Kdf {
         name: "scrypt".into(),
         log_n: 15,
         r: 8,
         p: 1,
-        salt: BASE64_URL_SAFE_NO_PAD.encode(random::<16>()?),
+        salt: BASE64_URL_SAFE_NO_PAD.encode(random::<16>().map_err(|e| e.to_string())?),
     };
     let key = derive(passphrase, &kdf)?;
-    let nonce = random::<12>()?;
+    let nonce = random::<12>().map_err(|e| e.to_string())?;
     let ciphertext = Aes256Gcm::new((&*key).into())
         .encrypt(
             &Nonce::from(nonce),

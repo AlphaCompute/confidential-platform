@@ -25,7 +25,7 @@ use sha2::{Digest, Sha256, Sha384};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-use crate::audit::Audit;
+use crate::audit::{self, Audit};
 use crate::body::Body;
 use crate::control::load_revision;
 use crate::error::ApiError;
@@ -258,14 +258,12 @@ pub async fn attest(
         Err(e) => (e.outcome(), e.details(), None, None),
     };
     Audit {
-        actor_kind: "instance",
-        actor: &actor,
-        action: "kbs.attest",
         org_id,
         object,
         outcome,
         details,
         evidence_sha256,
+        ..Audit::new("instance", &actor, "kbs.attest")
     }
     .insert(node.executor())
     .await
@@ -330,21 +328,15 @@ pub async fn resource(
         (&repository, &kind, &name),
     )
     .await;
-    let (outcome, details) = match &result {
-        Ok(_) => ("ok", json!({})),
-        Err(e) => (e.outcome(), e.details()),
-    };
+    let (outcome, details) = audit::outcome_of(&result);
     // A refused path is unbounded text from the peer; only a Secret name is recorded.
     let object = alpha_core::is_secret_name(&name).then(|| format!("secret:{name}"));
     Audit {
-        actor_kind: "instance",
-        actor: &actor,
-        action: "kbs.resource",
         org_id: Some(claims.org_id.into()),
         object,
         outcome,
         details,
-        evidence_sha256: None,
+        ..Audit::new("instance", &actor, "kbs.resource")
     }
     .insert(node.executor())
     .await
@@ -381,9 +373,9 @@ async fn resource_inner(
     seal(
         &tee,
         &released.value,
-        &crate::random()?,
-        &Zeroizing::new(crate::random()?),
-        &crate::random()?,
+        &alpha_crypto::random()?,
+        &Zeroizing::new(alpha_crypto::random()?),
+        &alpha_crypto::random()?,
     )
 }
 

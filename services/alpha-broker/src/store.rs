@@ -3,44 +3,18 @@
 //! Queries are checked at run time by the db tests; the broker's migrations live in their own
 //! database and never meet the KMS's.
 
-use aes_gcm::aead::{Aead, KeyInit, Payload};
-use aes_gcm::{Aes256Gcm, Nonce};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use uuid::Uuid;
-use zeroize::Zeroizing;
 
 use crate::{Error, oauth};
-
-/// `nonce(12) ‖ AES-256-GCM(key, plaintext, aad)`.
-pub fn seal(key: &[u8; 32], aad: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, Error> {
-    let nonce = crate::random::<12>()?;
-    let ct = Aes256Gcm::new(key.into())
-        .encrypt(
-            &Nonce::from(nonce),
-            Payload {
-                msg: plaintext,
-                aad,
-            },
-        )
-        .map_err(|_| Error::internal("aead: encryption failed"))?;
-    Ok([nonce.as_slice(), &ct].concat())
-}
 
 /// Associated data naming what a sealed value is for: its row, the member key that row answers to
 /// and the provider. The database is untrusted storage, so a writer who moves the ciphertext to
 /// another row or rewrites the row's member key or provider leaves it unopenable.
 pub fn aad(row: &[u8], member: &[u8], provider: &str) -> Vec<u8> {
     [row, Sha256::digest(member).as_slice(), provider.as_bytes()].concat()
-}
-
-pub fn open(key: &[u8; 32], aad: &[u8], blob: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
-    let (nonce, ct) = blob.split_at_checked(12)?;
-    Aes256Gcm::new(key.into())
-        .decrypt(&Nonce::try_from(nonce).ok()?, Payload { msg: ct, aad })
-        .ok()
-        .map(Zeroizing::new)
 }
 
 pub async fn migrate(pool: &PgPool) -> Result<(), sqlx::migrate::MigrateError> {
@@ -142,7 +116,7 @@ pub async fn save_connection(
     .fetch_optional(&mut *tx)
     .await?;
     let (id, new) = existing.map_or((Uuid::now_v7(), true), |id| (id, false));
-    let sealed = seal(
+    let sealed = alpha_crypto::aead_seal(
         key,
         &aad(id.as_bytes(), member, provider),
         refresh_token.as_bytes(),
@@ -290,26 +264,4 @@ pub async fn replace_refresh_token(
         .execute(tx)
         .await?;
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn open_refuses_another_key_another_aad_and_a_short_blob() {
-        let blob = seal(&[1; 32], b"aad", b"token").unwrap();
-        assert_eq!(open(&[1; 32], b"aad", &blob).unwrap().as_slice(), b"token");
-        assert!(open(&[2; 32], b"aad", &blob).is_none());
-        assert!(open(&[1; 32], b"other", &blob).is_none());
-        assert!(open(&[1; 32], b"aad", &blob[..11]).is_none());
-    }
-
-    #[test]
-    fn two_seals_of_one_plaintext_differ() {
-        assert_ne!(
-            seal(&[1; 32], b"aad", b"token").unwrap(),
-            seal(&[1; 32], b"aad", b"token").unwrap()
-        );
-    }
 }

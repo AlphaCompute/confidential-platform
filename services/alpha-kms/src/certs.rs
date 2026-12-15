@@ -23,10 +23,10 @@ pub const LEAF_TTL: Duration = Duration::from_secs(3600);
 /// A node's leaf also names the `kms` Service: a guest's data hub reaches the KMS by it and
 /// checks the name.
 const KMS_DNS_NAMES: [&str; 2] = ["kms.alpha-kms.svc", "kms.alpha-kms.svc.cluster.local"];
-pub use alpha_client::tls::KMS_SAN;
+use alpha_client::tls::KMS_SAN;
 
 fn serial() -> Result<rcgen::SerialNumber, ApiError> {
-    let mut bytes = crate::random::<16>()?;
+    let mut bytes = alpha_crypto::random::<16>()?;
     if let Some(first) = bytes.first_mut() {
         *first &= 0x7f;
     }

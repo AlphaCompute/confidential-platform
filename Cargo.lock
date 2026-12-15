@@ -84,14 +84,13 @@ dependencies = [
 name = "alpha-broker"
 version = "0.1.0"
 dependencies = [
- "aes-gcm",
  "alpha-channel",
  "alpha-client",
  "alpha-core",
+ "alpha-crypto",
  "axum",
  "base64 0.23.1",
  "chrono",
- "getrandom 0.4.3",
  "hex",
  "hyper-util",
  "p256 0.14.0",
@@ -157,7 +156,6 @@ dependencies = [
  "clap",
  "ed25519-dalek 3.0.0",
  "flate2",
- "getrandom 0.4.3",
  "hex",
  "rcgen",
  "regorus",
@@ -223,7 +221,6 @@ dependencies = [
  "axum",
  "data-encoding",
  "ed25519-dalek 3.0.0",
- "getrandom 0.4.3",
  "parking_lot",
  "reqwest",
  "rustls",
@@ -275,6 +272,7 @@ dependencies = [
 name = "alpha-crypto"
 version = "0.1.0"
 dependencies = [
+ "aes-gcm",
  "alpha-core",
  "base64 0.23.1",
  "getrandom 0.4.3",

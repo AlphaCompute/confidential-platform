@@ -54,8 +54,12 @@ pub fn sign(
     alpha_core::catalog::sign(entry, template, pod, key).map_err(|e| e.to_string())
 }
 
+fn yaml(pod: &str) -> Result<Yaml, String> {
+    serde_yaml_ng::from_str(pod).map_err(|e| format!("pod spec: {e}"))
+}
+
 fn without_init_data(pod: &str) -> Result<String, String> {
-    let mut spec: Yaml = serde_yaml_ng::from_str(pod).map_err(|e| format!("pod spec: {e}"))?;
+    let mut spec = yaml(pod)?;
     if let Some(Yaml::Mapping(annotations)) = spec
         .get_mut("metadata")
         .and_then(|m| m.get_mut("annotations"))
@@ -67,7 +71,7 @@ fn without_init_data(pod: &str) -> Result<String, String> {
 
 /// Container name to image, as the Pod declares them.
 fn pod_images(pod: &str) -> Result<BTreeMap<String, String>, String> {
-    let spec: Yaml = serde_yaml_ng::from_str(pod).map_err(|e| format!("pod spec: {e}"))?;
+    let spec = yaml(pod)?;
     ["initContainers", "containers"]
         .into_iter()
         .filter_map(|list| spec.get("spec")?.get(list)?.as_sequence())
@@ -111,7 +115,7 @@ fn policy_images(template: &str) -> Result<BTreeMap<String, String>, String> {
 /// The TD Kata boots for the Pod: 1 vCPU and 2048 MiB plus the summed container limits. Only whole
 /// vCPUs and `Mi` or `Gi` memory are accepted, so the signed shape is exactly the TD's.
 fn shape(pod: &str) -> Result<Resources, String> {
-    let spec: Yaml = serde_yaml_ng::from_str(pod).map_err(|e| format!("pod spec: {e}"))?;
+    let spec = yaml(pod)?;
     let pod_spec = spec.get("spec").ok_or("pod spec: no spec")?;
     // Kata sizes the TD from the containers' limits only, so any other sizing would not be signed.
     let init_sized = pod_spec

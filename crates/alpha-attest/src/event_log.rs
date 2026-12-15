@@ -21,7 +21,7 @@ pub struct EventLogEntry {
 /// this event type; the guest leaves their `digest` empty and the verifier recomputes it.
 const DSTACK_RUNTIME_EVENT_TYPE: u32 = 0x0800_0001;
 
-pub const COMPOSE_HASH_EVENT: &str = "compose-hash";
+const COMPOSE_HASH_EVENT: &str = "compose-hash";
 
 impl EventLogEntry {
     fn digest(&self) -> Vec<u8> {

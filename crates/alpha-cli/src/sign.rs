@@ -134,12 +134,14 @@ fn changes(path: &str, old: Option<&Value>, new: Option<&Value>, out: &mut Vec<S
 /// leaves C1 and the bidi controls as they are, and a terminal acts on them.
 fn printable(s: &str) -> String {
     s.chars()
-        .map(|c| match c {
-            c if c.is_control() => c.escape_unicode().to_string(),
-            '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' => {
+        .map(|c| {
+            if c.is_control()
+                || matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+            {
                 c.escape_unicode().to_string()
+            } else {
+                c.to_string()
             }
-            c => c.to_string(),
         })
         .collect()
 }
@@ -180,6 +182,16 @@ pub fn ca_spki_sha256(kms_ca_pem: &str) -> Result<Option<String>, String> {
 }
 
 #[cfg(test)]
+pub(crate) fn document(version: u64, kms_ca_pem: &str, hash: ComposeHash) -> Value {
+    serde_json::json!({
+        "version": version, "issued_at": "2026-09-14T00:00:00Z",
+        "policy": { "tcb_statuses": ["UpToDate"], "tolerated_advisories": [] },
+        "reference_values": [], "kms_ca_pem": kms_ca_pem,
+        "kms_revisions": [{ "compose_hash": hash, "build": "b", "source_url": "u" }]
+    })
+}
+
+#[cfg(test)]
 mod tests {
     use serde_json::json;
 
@@ -189,12 +201,7 @@ mod tests {
     fn sign_then_check_prints_the_pins() {
         let key = SigningKey::from_bytes(&[8u8; 32]);
         let hash = alpha_core::compose_hash("{}");
-        let document = json!({
-            "version": 4, "issued_at": "2026-09-14T00:00:00Z",
-            "policy": { "tcb_statuses": ["UpToDate"], "tolerated_advisories": [] },
-            "reference_values": [], "kms_ca_pem": "",
-            "kms_revisions": [{ "compose_hash": hash, "build": "b", "source_url": "u" }]
-        });
+        let document = document(4, "", hash);
         let compose = ["{}".to_owned()];
         assert!(artifact(json!({"version": 1})).is_err());
         let garbage = SignedDocument {
@@ -227,19 +234,12 @@ mod tests {
     #[test]
     fn sign_refuses_a_document_whose_signer_breaks_a_rule() {
         let key = SigningKey::from_bytes(&[8u8; 32]);
-        let mut document = json!({
-            "version": 4, "issued_at": "2026-09-14T00:00:00Z",
-            "policy": { "tcb_statuses": ["UpToDate"], "tolerated_advisories": [] },
-            "reference_values": [], "kms_ca_pem": "",
-            "kms_revisions": [{
-                "compose_hash": alpha_core::compose_hash("{}"), "build": "b", "source_url": "u"
-            }],
-            "signer": {
-                "origins": ["https://sign.example"],
-                "rp_id": "sign.example",
-                "bundle_sha256": format!("sha256:{}", "0".repeat(64)),
-                "api_origin": "https://api.example"
-            }
+        let mut document = document(4, "", alpha_core::compose_hash("{}"));
+        document["signer"] = json!({
+            "origins": ["https://sign.example"],
+            "rp_id": "sign.example",
+            "bundle_sha256": format!("sha256:{}", "0".repeat(64)),
+            "api_origin": "https://api.example"
         });
         let compose = ["{}".to_owned()];
         assert!(
@@ -321,12 +321,7 @@ mod tests {
         .unwrap();
         let hash = alpha_core::compose_hash("{}");
         let compose = ["{}".to_owned()];
-        let v1 = json!({
-            "version": 1, "issued_at": "2026-09-14T00:00:00Z",
-            "policy": { "tcb_statuses": ["UpToDate"], "tolerated_advisories": [] },
-            "reference_values": [], "kms_ca_pem": "",
-            "kms_revisions": [{ "compose_hash": hash, "build": "b", "source_url": "u" }]
-        });
+        let v1 = document(1, "", hash);
         let half = sign(artifact(v1.clone()).unwrap(), &a, &keys, &compose, &[]).unwrap();
         assert!(check(&half, &keys, SystemTime::now()).is_err());
         assert!(sign(half.clone(), &a, &keys, &compose, &[]).is_err());

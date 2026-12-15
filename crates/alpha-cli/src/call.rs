@@ -2,18 +2,19 @@
 
 use std::time::SystemTime;
 
+use alpha_client::log::rfc3339;
 use alpha_client::{Client, PutSecretBody, sign, sign_self};
 use alpha_core::{ComposeHash, KeyId, OrgId, PrincipalId, SECRET_SALT_LEN, context};
+use alpha_crypto::random;
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use ed25519_dalek::SigningKey;
 use ed25519_dalek::pkcs8::EncodePublicKey;
+use reqwest::Method;
 use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
 use alpha_channel::sha256_label;
-
-use crate::{random, rfc3339};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub enum Route {
@@ -65,7 +66,15 @@ pub async fn run(
             if object.contains_key("content_sha256") {
                 return Err("content_sha256 is computed from --value".into());
             }
-            let salted = Zeroizing::new([random::<SECRET_SALT_LEN>()?.as_slice(), value].concat());
+            let salted = Zeroizing::new(
+                [
+                    random::<SECRET_SALT_LEN>()
+                        .map_err(|e| e.to_string())?
+                        .as_slice(),
+                    value,
+                ]
+                .concat(),
+            );
             object.insert("content_sha256".into(), json!(sha256_label(&salted)));
             Some(salted)
         }
@@ -75,13 +84,17 @@ pub async fn run(
     };
     let api = |e: alpha_client::Error| e.to_string();
     let signed = sign(ctx.unwrap_or(route.context()), payload, signer.0, signer.1).map_err(api)?;
-    let reply = match route {
-        Route::RegisterRevision => json!(client.register_revision(&signed).await.map_err(api)?),
+    let (method, path, body) = match route {
+        Route::RegisterRevision => (Method::POST, "/v1/revisions".to_owned(), json!(signed)),
         Route::RevokeRevision => {
             let hash: ComposeHash = field(&signed.payload, "compose_hash")?
                 .parse()
                 .map_err(|e| format!("compose_hash: {e}"))?;
-            json!(client.revoke_revision(hash, &signed).await.map_err(api)?)
+            (
+                Method::POST,
+                format!("/v1/revisions/{hash}/revoke"),
+                json!(signed),
+            )
         }
         Route::PutSecret => {
             let name = field(&signed.payload, "name")?.to_owned();
@@ -91,21 +104,28 @@ pub async fn run(
                 value: BASE64_URL_SAFE_NO_PAD
                     .encode(salted.as_deref().ok_or("put-secret needs --value")?),
             };
-            json!(client.put_secret(&name, &body).await.map_err(api)?)
+            (Method::PUT, format!("/v1/secrets/{name}"), json!(body))
         }
         Route::DeleteSecret => {
             let name = field(&signed.payload, "name")?.to_owned();
-            json!(client.delete_secret(&name, &signed).await.map_err(api)?)
+            (
+                Method::POST,
+                format!("/v1/secrets/{name}/delete"),
+                json!(signed),
+            )
         }
-        Route::RegisterKey => json!(client.register_key(&signed).await.map_err(api)?),
+        Route::RegisterKey => (Method::POST, "/v1/keys".to_owned(), json!(signed)),
         Route::RevokeKey => {
             let id: KeyId = field(&signed.payload, "key_id")?
                 .parse()
                 .map_err(|e| format!("key_id: {e}"))?;
-            json!(client.revoke_key(id, &signed).await.map_err(api)?)
+            (Method::POST, format!("/v1/keys/{id}/revoke"), json!(signed))
         }
     };
-    Ok(reply)
+    client
+        .request(method, &path, Some(&body))
+        .await
+        .map_err(api)
 }
 
 /// The organization's root key, which signs its own registration because the roster does not
@@ -132,7 +152,10 @@ pub async fn root_key(
     });
     let api = |e: alpha_client::Error| e.to_string();
     let signed = sign_self(context::ORG_ROOT_KEY, payload, key).map_err(api)?;
-    Ok(json!(client.register_key(&signed).await.map_err(api)?))
+    client
+        .request(Method::POST, "/v1/keys", Some(&json!(signed)))
+        .await
+        .map_err(api)
 }
 
 #[cfg(test)]

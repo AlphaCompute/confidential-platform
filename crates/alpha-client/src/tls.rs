@@ -368,6 +368,8 @@ impl InstanceCert {
         Ok(Self(RwLock::new(certified_key(identity)?)))
     }
 
+    /// # Errors
+    /// Fails when the chain or key does not parse.
     pub fn replace(&self, identity: &RuntimeIdentity) -> Result<(), Error> {
         let certified = certified_key(identity)?;
         *self.0.write() = certified;
@@ -393,7 +395,7 @@ impl ResolvesClientCert for InstanceCert {
 
 /// The KMS CA: the last certificate of this Instance's own chain, which `alpha-runtime` already
 /// checked against the measured one, so a CA rotation needs only a restart.
-pub fn kms_ca(identity: &RuntimeIdentity) -> Result<CertificateDer<'static>, Error> {
+pub(crate) fn kms_ca(identity: &RuntimeIdentity) -> Result<CertificateDer<'static>, Error> {
     CertificateDer::pem_slice_iter(identity.certificate_chain.as_bytes())
         .last()
         .ok_or_else(|| Error::Invalid("certificate chain is empty".into()))?

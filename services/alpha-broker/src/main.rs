@@ -6,8 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use alpha_broker::{AppState, Config, Error, Secrets, channel, oauth, router, store};
-use alpha_client::runtime::{RuntimeIdentity, RuntimeSocket, refresh_forever};
-use alpha_client::tls::InstanceCert;
+use alpha_client::runtime::{Clients, Instance, RuntimeIdentity, RuntimeSocket};
 use sqlx::postgres::PgPoolOptions;
 use tokio::net::TcpListener;
 use zeroize::Zeroizing;
@@ -64,20 +63,13 @@ async fn read_secrets(runtime: &RuntimeSocket) -> Result<Secrets, Error> {
 
 async fn run() -> Result<(), Error> {
     let config = Config::from_env()?;
-    let runtime = RuntimeSocket::default();
-
-    runtime.wait_attested().await;
-    let identity = runtime
-        .identity()
+    let instance = Instance::attested(RuntimeSocket::default())
         .await
-        .map_err(|e| Error::internal(format!("identity: {e}")))?;
-    alpha_client::info!(
-        "attested",
-        app_id = identity.app_id,
-        revision = &identity.compose_hash,
-    );
+        .map_err(|e| Error::internal(e.to_string()))?;
+    let runtime = instance.socket();
+    let identity = instance.identity();
 
-    let database_url = utf8("database-url", &secret(&runtime, "database-url").await?)?;
+    let database_url = utf8("database-url", &secret(runtime, "database-url").await?)?;
     let pool = PgPoolOptions::new()
         .max_connections(8)
         .connect(&database_url)
@@ -90,12 +82,6 @@ async fn run() -> Result<(), Error> {
         return Ok(());
     }
 
-    let cert =
-        Arc::new(InstanceCert::new(&identity).map_err(|e| Error::internal(format!("tls: {e}")))?);
-    let kms_ca =
-        alpha_client::tls::kms_ca(&identity).map_err(|e| Error::internal(format!("tls: {e}")))?;
-    let tls_config = alpha_client::tls::mtls_server_config(cert.clone(), kms_ca)
-        .map_err(|e| Error::internal(format!("tls: {e}")))?;
     let http = reqwest::Client::builder()
         .timeout(Duration::from_secs(30))
         .redirect(reqwest::redirect::Policy::none())
@@ -103,11 +89,11 @@ async fn run() -> Result<(), Error> {
         .map_err(|e| Error::internal(format!("http client: {e}")))?;
     let state = Arc::new(AppState {
         config,
-        secrets: parking_lot::RwLock::new(read_secrets(&runtime).await?),
+        secrets: parking_lot::RwLock::new(read_secrets(runtime).await?),
         pool,
         http,
         tokens: Default::default(),
-        responder: parking_lot::RwLock::new(channel::responder(&identity)?),
+        responder: parking_lot::RwLock::new(channel::responder(identity)?),
         channels: Default::default(),
     });
     let app = alpha_client::metrics::serve(router(state.clone()))
@@ -117,20 +103,12 @@ async fn run() -> Result<(), Error> {
     let listener = TcpListener::bind(("0.0.0.0", PORT))
         .await
         .map_err(|e| Error::internal(format!("bind :{PORT}: {e}")))?;
-    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-        .map_err(|e| Error::internal(format!("sigterm: {e}")))?;
-    let mut outcome = Ok(());
-    alpha_client::tls::serve(listener, tls_config, app, async {
-        tokio::select! {
-            _ = term.recv() => {}
-            _ = tokio::signal::ctrl_c() => {}
-            failed = refresh_forever(&runtime, &cert, |identity| refresh(&runtime, &state, identity)) => {
-                outcome = Err(Error::internal(format!("refresh: {failed}")));
-            }
-        }
-    })
-    .await;
-    outcome
+    instance
+        .serve(listener, Clients::Kms, app, |identity| {
+            refresh(runtime, &state, identity)
+        })
+        .await
+        .map_err(|e| Error::internal(e.to_string()))
 }
 
 async fn refresh(

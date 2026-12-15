@@ -34,9 +34,7 @@ use alpha_attest::{AttestationResult, InstanceEvidence};
 use alpha_client::log::Field;
 use alpha_client::platform::ReleaseKeys;
 use alpha_client::tls::{self, InstanceSans};
-use alpha_client::{
-    AttestReply, AttestRequest, Client, DerivedKey, Identity, Pin, Secret, TimeProvider,
-};
+use alpha_client::{AttestReply, Client, DerivedKey, Identity, Pin, Secret, TimeProvider};
 use alpha_core::{AppId, ComposeHash, MAX_INIT_DATA};
 use base64::Engine;
 use base64::prelude::{BASE64_STANDARD, BASE64_URL_SAFE_NO_PAD};
@@ -189,7 +187,7 @@ pub fn parse_upstream(text: Option<&str>) -> Result<Option<String>, Error> {
     let (host, port) = text
         .rsplit_once(':')
         .ok_or_else(|| refused("is not <service>:<port>"))?;
-    if !alpha_client::runtime::is_upstream_host(host) {
+    if !alpha_core::is_upstream_host(host) {
         return Err(refused("does not name a lowercase compose service"));
     }
     Some(port)
@@ -271,22 +269,13 @@ pub fn parse_inference(
             ));
         }
     };
-    let origin = reqwest::Url::parse(url.trim()).ok().filter(|u| {
-        u.scheme() == "https"
-            && u.host_str().is_some()
-            && u.path() == "/"
-            && u.query().is_none()
-            && u.fragment().is_none()
-            && u.username().is_empty()
-            && u.password().is_none()
-    });
-    let Some(origin) = origin else {
+    let Some(origin) = alpha_client::origin(url) else {
         return Err(Error::Config(
             "ALPHACOMPUTE_INFERENCE_URL is not an https origin without a path".into(),
         ));
     };
     Ok(Some(InferenceFront {
-        url: origin.as_str().trim_end_matches('/').to_owned(),
+        url: origin,
         revisions: parse_revisions("ALPHACOMPUTE_INFERENCE_REVISIONS", revisions)?,
     }))
 }
@@ -712,23 +701,16 @@ impl Runtime {
             None,
             self.time.clone(),
         )?;
-        let nonce = kms.attest_nonce().await?;
-        let nonce: [u8; 32] = alpha_client::decode("nonce", &nonce.nonce)?
-            .try_into()
-            .map_err(|_| alpha_client::Error::Invalid("nonce is not 32 bytes".into()))?;
-        let report_data = alpha_attest::report_data(&self.spki, &nonce, None);
-        let source = self.evidence.clone();
-        let quote = tokio::task::spawn_blocking(move || source(&report_data));
-        let evidence = tokio::time::timeout(QUOTE_TIMEOUT, quote)
-            .await
-            .map_err(|_| Error::TimedOut)?
-            .map_err(|e| Error::Evidence(e.to_string()))?
-            .map_err(Error::Evidence)?;
-        let reply = kms
-            .attest(&AttestRequest {
-                runtime_pubkey: BASE64_URL_SAFE_NO_PAD.encode(&self.spki),
-                nonce: BASE64_URL_SAFE_NO_PAD.encode(nonce),
-                evidence: evidence.clone(),
+        let (reply, evidence, nonce) = kms
+            .attest(&self.spki, async |nonce| {
+                let report_data = alpha_attest::report_data(&self.spki, &nonce, None);
+                let source = self.evidence.clone();
+                let quote = tokio::task::spawn_blocking(move || source(&report_data));
+                tokio::time::timeout(QUOTE_TIMEOUT, quote)
+                    .await
+                    .map_err(|_| Error::TimedOut)?
+                    .map_err(|e| Error::Evidence(e.to_string()))?
+                    .map_err(Error::Evidence)
             })
             .await?;
         Ok((self.accept(reply, pin)?, evidence, nonce))
@@ -767,9 +749,9 @@ impl Runtime {
                 keys,
             } => (url, *min_version, keys),
         };
-        let fetched = alpha_client::platform::fetch_signed(url)
+        let fetched = alpha_client::platform::fetch_verified(url, keys, || self.now())
             .await
-            .and_then(|signed| alpha_client::platform::verify(&signed, keys, self.now()));
+            .map(|(_, doc)| doc);
         let mut accepted = self.accepted.lock();
         let current = accepted.as_ref().map(|(version, _)| *version);
         let newer = |version: u64| current.map_or(version >= min_version, |v| version > v);

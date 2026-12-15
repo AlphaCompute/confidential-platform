@@ -25,12 +25,14 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-use crate::audit::Audit;
+use crate::audit::{self, Audit};
 use crate::body::Body;
 use crate::control::{RevisionRow, SecretPayload, load_revision};
 use crate::error::ApiError;
 use crate::keys::{self, SignatureObject};
-use crate::{Node, certs, rfc3339};
+use alpha_client::log::rfc3339;
+
+use crate::{Node, certs};
 
 pub const NONCE_MAX_AGE: Duration = Duration::from_secs(300);
 
@@ -193,9 +195,6 @@ pub async fn attest(
         Err(e) => (e.outcome(), e.details(), None),
     };
     Audit {
-        actor_kind: "instance",
-        actor: &actor,
-        action: "attest",
         org_id,
         object: result
             .as_ref()
@@ -204,6 +203,7 @@ pub async fn attest(
         outcome,
         details,
         evidence_sha256: Some(evidence_sha256),
+        ..Audit::new("instance", &actor, "attest")
     }
     .insert(node.executor())
     .await?;
@@ -225,11 +225,12 @@ async fn check_gpu_revocation(
 ) -> Result<(), ApiError> {
     let mut fetches = tokio::task::JoinSet::new();
     for query in alpha_attest::device_ocsp_queries(gpus)? {
-        let nonce = crate::random()?;
+        let nonce = alpha_crypto::random()?;
         let request = query.request(&nonce)?;
-        let (http, url) = (node.ocsp_http.clone(), node.config.nvidia_ocsp_url.clone());
+        let http = node.ocsp_http.clone();
         fetches.spawn(async move {
-            let answer = alpha_client::fetch_ocsp(&http, &url, request).await;
+            let answer =
+                alpha_client::fetch_ocsp(&http, alpha_client::NVIDIA_OCSP_URL, request).await;
             (query, nonce, answer)
         });
     }
@@ -347,22 +348,20 @@ pub async fn get_secret(
             json!({
                 "value": BASE64_URL_SAFE_NO_PAD.encode(&*r.value),
                 "content_sha256": r.content_sha256,
-                "issued_at": rfc3339(r.issued_at),
+                "issued_at": rfc3339(r.issued_at.into()),
             })
         });
-    let (outcome, details) = match &result {
-        Ok(_) => ("ok", json!({})),
-        Err(e) => (e.outcome(), e.details()),
-    };
+    let (outcome, details) = audit::outcome_of(&result);
     Audit {
-        actor_kind: "instance",
-        actor: &identity.runtime_pubkey_sha256_hex,
-        action: "secret.get",
         org_id: Some(identity.org_id.into()),
         object: Some(format!("secret:{name}")),
         outcome,
         details,
-        evidence_sha256: None,
+        ..Audit::new(
+            "instance",
+            &identity.runtime_pubkey_sha256_hex,
+            "secret.get",
+        )
     }
     .insert(node.executor())
     .await?;
@@ -463,7 +462,7 @@ pub async fn release_secret(
     }
     let org_key = keys::org_key(tenant_kek_root, org_id, &chain.anchor_spki)?;
     let aad = keys::secret_aad(secret.id, &secret.document)?;
-    let value = keys::aead_open(&org_key, &aad, &secret.ciphertext)
+    let value = alpha_crypto::aead_open(&org_key, &aad, &secret.ciphertext)
         .ok_or_else(|| ApiError::internal("secret does not decrypt under org_key"))?;
     if Sha256::digest(&*value).as_slice() != secret.content_sha256 {
         return Err(ApiError::signature_invalid(
@@ -522,19 +521,13 @@ pub async fn derive_key(
         }
         Err(e) => ("unauthenticated".to_owned(), None, Err(e)),
     };
-    let (outcome, details) = match &result {
-        Ok(_) => ("ok", json!({})),
-        Err(e) => (e.outcome(), e.details()),
-    };
+    let (outcome, details) = audit::outcome_of(&result);
     Audit {
-        actor_kind: "instance",
-        actor: &actor,
-        action: "key.derive",
         org_id,
         object,
         outcome,
         details,
-        evidence_sha256: None,
+        ..Audit::new("instance", &actor, "key.derive")
     }
     .insert(node.executor())
     .await?;

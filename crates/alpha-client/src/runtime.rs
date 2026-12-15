@@ -5,21 +5,24 @@
 
 use std::fmt::Display;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use alpha_attest::AttestationResult;
 use alpha_core::{AppId, ComposeHash, OrgId};
+use axum::Router;
 use http_body_util::{BodyExt, Empty};
 use hyper::body::Bytes;
 use hyper::{Method, Request, StatusCode};
 use hyper_util::rt::TokioIo;
+use rustls::pki_types::CertificateDer;
 use serde::Deserialize;
-use tokio::net::UnixStream;
+use tokio::net::{TcpListener, UnixStream};
 use tokio::time::{Instant, timeout};
 use zeroize::Zeroizing;
 
-use crate::tls::InstanceCert;
 pub use crate::tls::RuntimeIdentity;
+use crate::tls::{self, InstanceCert};
 use crate::{Error, decode};
 
 pub const SOCKET_PATH: &str = "/run/alpha/runtime.sock";
@@ -32,12 +35,6 @@ pub const TLS_PORT: u16 = 8443;
 /// refuses exec, and the host cannot present an Instance leaf to a caller-pinned Endpoint.
 pub const PROBE_PORT: u16 = 8444;
 
-/// The service the runtime proxies to, reached by name over the compose network: a key purpose
-/// whose dot-separated labels are 1 to 63 bytes, as DNS requires.
-pub fn is_upstream_host(name: &str) -> bool {
-    alpha_core::is_key_purpose(name) && name.split('.').all(|l| !l.is_empty() && l.len() <= 63)
-}
-
 /// A secret name as it becomes a path segment: no separator, no traversal.
 fn valid_secret_name(name: &str) -> bool {
     !name.is_empty()
@@ -48,6 +45,7 @@ fn valid_secret_name(name: &str) -> bool {
 }
 
 /// A client for one `alpha-runtime` unix socket, usually `/run/alpha/runtime.sock`.
+#[derive(Debug)]
 pub struct RuntimeSocket {
     path: PathBuf,
 }
@@ -145,8 +143,7 @@ impl RuntimeSocket {
         }
         let key: crate::DerivedKey =
             serde_json::from_slice(&body).map_err(|e| Error::Invalid(format!("key: {e}")))?;
-        let bytes = Zeroizing::new(decode("key", &key.key)?);
-        bytes
+        key.bytes()?
             .as_slice()
             .try_into()
             .map(Zeroizing::new)
@@ -154,7 +151,7 @@ impl RuntimeSocket {
     }
 
     /// Polls `/healthz` every two seconds until the runtime reports this Instance attested.
-    pub async fn wait_attested(&self) {
+    pub(crate) async fn wait_attested(&self) {
         loop {
             if matches!(self.healthz().await, Ok(health) if health.attested) {
                 return;
@@ -196,7 +193,7 @@ const GIVE_UP_AFTER: Duration = Duration::from_secs(600);
 /// runtime, where one failed or stuck call must not end a service whose Revision is still
 /// allowed: the service keeps what it read and tries again thirty seconds later, and stops
 /// only when ten minutes have passed since `rest` last succeeded.
-pub async fn refresh_forever<F, E>(
+pub(crate) async fn refresh_forever<F, E>(
     runtime: &RuntimeSocket,
     cert: &InstanceCert,
     rest: impl FnMut(RuntimeIdentity) -> F,
@@ -248,6 +245,113 @@ where
     }
 }
 
+/// Which peers an [`Instance`] Endpoint accepts.
+#[derive(Clone, Copy, Debug)]
+pub enum Clients {
+    /// No client certificate is requested.
+    Any,
+    /// A client certificate is requested, not required; one that is presented must chain to the
+    /// KMS CA.
+    Kms,
+}
+
+/// An attested Instance: the runtime socket, the identity it served, the Endpoint's leaf and
+/// the KMS CA.
+#[derive(Debug)]
+pub struct Instance {
+    socket: RuntimeSocket,
+    identity: RuntimeIdentity,
+    cert: Arc<InstanceCert>,
+    kms_ca: CertificateDer<'static>,
+}
+
+impl Instance {
+    /// Waits until the runtime reports this Instance attested, then takes its identity.
+    ///
+    /// # Errors
+    /// Returns an error when the runtime does not serve the identity, or when the identity's
+    /// leaf or certificate chain is unusable.
+    pub async fn attested(socket: RuntimeSocket) -> Result<Self, Error> {
+        socket.wait_attested().await;
+        let identity = socket
+            .identity()
+            .await
+            .map_err(|e| Error::Invalid(format!("identity: {e}")))?;
+        crate::info!(
+            "attested",
+            app_id = identity.app_id,
+            revision = &identity.compose_hash,
+        );
+        let cert = Arc::new(
+            InstanceCert::new(&identity).map_err(|e| Error::Invalid(format!("tls: {e}")))?,
+        );
+        let kms_ca = tls::kms_ca(&identity).map_err(|e| Error::Invalid(format!("kms ca: {e}")))?;
+        Ok(Self {
+            socket,
+            identity,
+            cert,
+            kms_ca,
+        })
+    }
+
+    #[must_use]
+    pub fn socket(&self) -> &RuntimeSocket {
+        &self.socket
+    }
+
+    #[must_use]
+    pub fn identity(&self) -> &RuntimeIdentity {
+        &self.identity
+    }
+
+    #[must_use]
+    pub fn cert(&self) -> &Arc<InstanceCert> {
+        &self.cert
+    }
+
+    #[must_use]
+    pub fn kms_ca(&self) -> &CertificateDer<'static> {
+        &self.kms_ca
+    }
+
+    /// Serves `app` on `listener` over TLS until SIGTERM or ctrl-c, then drains. Meanwhile
+    /// [`refresh_forever`] keeps the leaf current and hands each fresh identity to `rest`.
+    ///
+    /// # Errors
+    /// Returns an error when the TLS configuration or the SIGTERM handler cannot be set up, or
+    /// when the refresh loop gives up; the server has drained by then.
+    pub async fn serve<F, E>(
+        &self,
+        listener: TcpListener,
+        clients: Clients,
+        app: Router,
+        rest: impl FnMut(RuntimeIdentity) -> F,
+    ) -> Result<(), Error>
+    where
+        F: Future<Output = Result<(), E>>,
+        E: Display,
+    {
+        let config = match clients {
+            Clients::Any => tls::server_config(self.cert.clone())?,
+            Clients::Kms => tls::mtls_server_config(self.cert.clone(), self.kms_ca.clone())?,
+        };
+        let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+            .map_err(|e| Error::Connect(format!("sigterm: {e}")))?;
+        let mut outcome = Ok(());
+        tls::serve(listener, config, app, async {
+            tokio::select! {
+                _ = term.recv() => {}
+                _ = tokio::signal::ctrl_c() => {}
+                failed = refresh_forever(&self.socket, &self.cert, rest) => {
+                    outcome = Err(Error::Connect(format!("refresh: {failed}")));
+                }
+            }
+        })
+        .await;
+        outcome
+    }
+}
+
 #[derive(Debug, Deserialize)]
 pub struct RuntimeHealth {
     pub attested: bool,
@@ -262,18 +366,6 @@ mod tests {
     use tokio::net::UnixListener;
 
     use super::*;
-
-    #[test]
-    fn an_upstream_host_has_dns_labels() {
-        let label = "a".repeat(63);
-        for ok in ["web", "a.b", "my_db-1", label.as_str()] {
-            assert!(is_upstream_host(ok), "{ok:?}");
-        }
-        let long_label = "a".repeat(64);
-        for bad in ["", "a..b", "a.", long_label.as_str(), "Web"] {
-            assert!(!is_upstream_host(bad), "{bad:?}");
-        }
-    }
 
     #[tokio::test(start_paused = true)]
     async fn a_failed_or_stuck_reread_is_retried_and_only_a_lost_identity_ends_the_refresh() {
