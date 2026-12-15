@@ -749,7 +749,7 @@ impl Runtime {
                 keys,
             } => (url, *min_version, keys),
         };
-        let fetched = alpha_client::platform::fetch_verified(url, keys, self.now())
+        let fetched = alpha_client::platform::fetch_verified(url, keys, || self.now())
             .await
             .map(|(_, doc)| doc);
         let mut accepted = self.accepted.lock();

@@ -381,7 +381,7 @@ async fn sign_and_check_feed_the_node_and_the_admin_pin() {
     h.release.set(document);
     platform::reload(&h.node).await.unwrap();
     assert_eq!(h.node.platform_document().unwrap().version, 2);
-    let (_, served) = alpha_client::platform::fetch_verified(&h.release.url, &keys, h.now())
+    let (_, served) = alpha_client::platform::fetch_verified(&h.release.url, &keys, || h.now())
         .await
         .unwrap();
     let client = pinned(&h, Pin::Ca(tls::cert_from_pem(&served.kms_ca_pem).unwrap()));

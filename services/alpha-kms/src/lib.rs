@@ -206,7 +206,7 @@ impl Node {
         alpha_client::platform::fetch_verified(
             &self.config.platform_document_url,
             &self.release_keys,
-            self.now(),
+            || self.now(),
         )
         .await
     }

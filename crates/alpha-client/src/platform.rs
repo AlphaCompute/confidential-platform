@@ -35,10 +35,10 @@ const DOCUMENT_CAP: usize = 1 << 20;
 pub async fn fetch_verified(
     url: &str,
     keys: &ReleaseKeys,
-    now: SystemTime,
+    now: impl FnOnce() -> SystemTime,
 ) -> Result<(SignedDocument, PlatformDocument), Error> {
     let signed = fetch_signed(url).await?;
-    let document = verify(&signed, keys, now)?;
+    let document = verify(&signed, keys, now())?;
     Ok((signed, document))
 }
 

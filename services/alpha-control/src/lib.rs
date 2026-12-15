@@ -311,7 +311,7 @@ pub(crate) async fn platform(state: &AppState) -> Result<(i64, PlatformDocument)
     let (_, document) = alpha_client::platform::fetch_verified(
         &state.platform_document_url,
         &state.release_keys,
-        SystemTime::now(),
+        SystemTime::now,
     )
     .await
     .map_err(unavailable)?;
