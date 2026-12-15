@@ -1,4 +1,5 @@
-use serde_json::Value;
+use crate::error::ApiError;
+use serde_json::{Value, json};
 use sqlx::PgExecutor;
 use uuid::Uuid;
 
@@ -15,7 +16,21 @@ pub struct Audit<'a> {
     pub evidence_sha256: Option<Vec<u8>>,
 }
 
-impl Audit<'_> {
+impl<'a> Audit<'a> {
+    #[must_use]
+    pub fn new(actor_kind: &'a str, actor: &'a str, action: &'a str) -> Self {
+        Self {
+            actor_kind,
+            actor,
+            action,
+            org_id: None,
+            object: None,
+            outcome: "ok",
+            details: json!({}),
+            evidence_sha256: None,
+        }
+    }
+
     pub async fn insert(self, exec: impl PgExecutor<'_>) -> sqlx::Result<()> {
         sqlx::query!(
             "insert into audit_log (actor_kind, actor, action, org_id, object, outcome, details, evidence_sha256)
@@ -37,13 +52,16 @@ impl Audit<'_> {
 
 pub fn node<'a>(action: &'a str, outcome: &'a str, details: Value) -> Audit<'a> {
     Audit {
-        actor_kind: "node",
-        actor: "node",
-        action,
-        org_id: None,
-        object: None,
         outcome,
         details,
-        evidence_sha256: None,
+        ..Audit::new("node", "node", action)
+    }
+}
+
+#[must_use]
+pub fn outcome_of<T>(result: &Result<T, ApiError>) -> (&'static str, Value) {
+    match result {
+        Ok(_) => ("ok", json!({})),
+        Err(e) => (e.outcome(), e.details()),
     }
 }

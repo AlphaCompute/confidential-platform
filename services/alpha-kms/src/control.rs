@@ -139,31 +139,40 @@ async fn audited(
     details: Value,
 ) -> Result<(), ApiError> {
     Audit {
-        actor_kind: "principal",
-        actor: &chain.key.id.to_string(),
-        action,
         org_id: Some(chain.key.org_id),
         object: Some(object),
-        outcome: "ok",
         details,
-        evidence_sha256: None,
+        ..Audit::new("principal", &chain.key.id.to_string(), action)
     }
     .insert(&mut **tx)
     .await?;
     Ok(())
 }
 
+async fn lock(tx: &mut PgTransaction<'_>, key: String) -> Result<(), ApiError> {
+    sqlx::query!("select pg_advisory_xact_lock(hashtext($1))", key)
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}
+
+fn created(inserted: Result<DateTime<Utc>, sqlx::Error>) -> Result<DateTime<Utc>, ApiError> {
+    match inserted {
+        Ok(t) => Ok(t),
+        Err(sqlx::Error::Database(e)) if e.is_unique_violation() => Err(ApiError::new(
+            "already_exists",
+            "public_key is already registered",
+        )),
+        Err(e) => Err(e.into()),
+    }
+}
+
 async fn denied(node: &Node, key_id: Option<KeyId>, action: &str, error: &ApiError) {
     let actor = key_id.map_or_else(|| "unregistered".to_owned(), |k| k.to_string());
     let _ = Audit {
-        actor_kind: "principal",
-        actor: &actor,
-        action,
-        org_id: None,
-        object: None,
         outcome: error.outcome(),
         details: error.details(),
-        evidence_sha256: None,
+        ..Audit::new("principal", &actor, action)
     }
     .insert(node.executor())
     .await;
@@ -286,12 +295,7 @@ pub async fn register_revision(
                 existing.created_at,
             ));
         }
-        sqlx::query!(
-            "select pg_advisory_xact_lock(hashtext($1))",
-            app_id.to_string()
-        )
-        .execute(&mut *tx)
-        .await?;
+        lock(&mut tx, app_id.to_string()).await?;
         let other_org = sqlx::query_scalar!(
             "select exists(select 1 from revisions where app_id = $1 and org_id <> $2)",
             Uuid::from(app_id),
@@ -486,12 +490,7 @@ pub async fn put_secret(
         }
         let app_ids: Vec<Uuid> = p.app_ids.iter().map(|a| Uuid::from(*a)).collect();
         let mut tx = node.begin().await?;
-        sqlx::query!(
-            "select pg_advisory_xact_lock(hashtext($1))",
-            format!("{org_id}/{name}")
-        )
-        .execute(&mut *tx)
-        .await?;
+        lock(&mut tx, format!("{org_id}/{name}")).await?;
         let foreign = sqlx::query_scalar!(
             "select exists(select 1 from revisions where app_id = any($1) and org_id <> $2)",
             &app_ids,
@@ -581,12 +580,7 @@ pub async fn delete_secret(
         let chain = authorize(&node, &keys, context::CONTROL, &body, at).await?;
         let org_id = chain.key.org_id;
         let mut tx = node.begin().await?;
-        sqlx::query!(
-            "select pg_advisory_xact_lock(hashtext($1))",
-            format!("{org_id}/{name}")
-        )
-        .execute(&mut *tx)
-        .await?;
+        lock(&mut tx, format!("{org_id}/{name}")).await?;
         let row = sqlx::query!(
             "select issued_at, document, deleted_at from secrets where org_id = $1 and name = $2",
             org_id,
@@ -639,8 +633,8 @@ pub async fn delete_secret(
 struct KeyPayload {
     principal_id: PrincipalId,
     public_key: String,
-    #[allow(dead_code)]
-    label: String,
+    #[serde(rename = "label")]
+    _label: String,
     issued_at: DateTime<Utc>,
 }
 
@@ -652,8 +646,8 @@ struct RootKeyPayload {
     org_id: OrgId,
     principal_id: PrincipalId,
     public_key: String,
-    #[allow(dead_code)]
-    label: String,
+    #[serde(rename = "label")]
+    _label: String,
     issued_at: DateTime<Utc>,
 }
 
@@ -715,16 +709,7 @@ async fn register_endorsed_key(
     )
     .fetch_one(&mut *tx)
     .await;
-    let created_at = match inserted {
-        Ok(t) => t,
-        Err(sqlx::Error::Database(e)) if e.is_unique_violation() => {
-            return Err(ApiError::new(
-                "already_exists",
-                "public_key is already registered",
-            ));
-        }
-        Err(e) => return Err(e.into()),
-    };
+    let created_at = created(inserted)?;
     audited(
         &mut tx,
         &chain,
@@ -759,12 +744,7 @@ async fn register_root_key(
     keys::verify_signature(&spki, &digest, &body.signature, signer)?;
     let org_id = Uuid::from(p.org_id);
     let mut tx = node.begin().await?;
-    sqlx::query!(
-        "select pg_advisory_xact_lock(hashtext($1))",
-        org_id.to_string()
-    )
-    .execute(&mut *tx)
-    .await?;
+    lock(&mut tx, org_id.to_string()).await?;
     let claimed = sqlx::query!(
         "select id, principal_id, public_key, created_at from principal_keys
          where org_id = $1 and registered_by_key is null",
@@ -802,25 +782,12 @@ async fn register_root_key(
     )
     .fetch_one(&mut *tx)
     .await;
-    let created_at = match inserted {
-        Ok(t) => t,
-        Err(sqlx::Error::Database(e)) if e.is_unique_violation() => {
-            return Err(ApiError::new(
-                "already_exists",
-                "public_key is already registered",
-            ));
-        }
-        Err(e) => return Err(e.into()),
-    };
+    let created_at = created(inserted)?;
     Audit {
-        actor_kind: "principal",
-        actor: &id.to_string(),
-        action: "key.register",
         org_id: Some(org_id),
         object: Some(format!("key:{id}")),
-        outcome: "ok",
         details: json!({ "principal_id": p.principal_id, "root": true }),
-        evidence_sha256: None,
+        ..Audit::new("principal", &id.to_string(), "key.register")
     }
     .insert(&mut *tx)
     .await?;

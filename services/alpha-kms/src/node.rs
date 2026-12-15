@@ -50,7 +50,7 @@ pub async fn evidence(
     }))
 }
 
-pub use alpha_client::{BootstrapBody, BootstrapRequest};
+use alpha_client::{BootstrapBody, BootstrapRequest};
 
 pub async fn bootstrap(
     State(node): State<Arc<Node>>,

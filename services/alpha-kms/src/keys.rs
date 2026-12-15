@@ -270,22 +270,20 @@ fn verify_registration(
     parent: &KeyRow,
     signer: Option<&Signer>,
 ) -> Result<(), ApiError> {
-    let invalid = |m: &str| ApiError::signature_invalid(m.to_owned());
     let signature = registration_signature(child)?;
     if signature.key_id.map(Uuid::from) != Some(parent.id) {
-        return Err(invalid(
+        return Err(ApiError::signature_invalid(
             "a key in the chain was not registered by its parent",
         ));
     }
-    verify_document_spki(child)?;
-    let digest = signing_digest(alpha_core::context::PRINCIPAL_KEY, &child.document)
-        .map_err(|e| invalid(&format!("registration document: {e}")))?;
-    verify_signature(&parent.public_key, &digest, &signature, signer).map_err(|e| {
-        invalid(&format!(
-            "a key in the chain has a bad registration signature: {}",
-            e.message
-        ))
-    })
+    verify_document(
+        child,
+        &signature,
+        &parent.public_key,
+        alpha_core::context::PRINCIPAL_KEY,
+        "a key in the chain",
+        signer,
+    )
 }
 
 /// The root key's registration is signed by the key it carries, under its own context and with
@@ -297,7 +295,6 @@ fn verify_self_registration(root: &KeyRow, signer: Option<&Signer>) -> Result<()
     if signature.key_id.is_some() {
         return Err(invalid("the root key's registration names a signer"));
     }
-    verify_document_spki(root)?;
     let claimed = root
         .document
         .get("org_id")
@@ -308,11 +305,31 @@ fn verify_self_registration(root: &KeyRow, signer: Option<&Signer>) -> Result<()
             "the root key is registered to another organization",
         ));
     }
-    let digest = signing_digest(alpha_core::context::ORG_ROOT_KEY, &root.document)
+    verify_document(
+        root,
+        &signature,
+        &root.public_key,
+        alpha_core::context::ORG_ROOT_KEY,
+        "the root key",
+        signer,
+    )
+}
+
+fn verify_document(
+    row: &KeyRow,
+    signature: &SignatureObject,
+    verifier_spki: &[u8],
+    context: &str,
+    who: &str,
+    signer: Option<&Signer>,
+) -> Result<(), ApiError> {
+    let invalid = |m: &str| ApiError::signature_invalid(m.to_owned());
+    verify_document_spki(row)?;
+    let digest = signing_digest(context, &row.document)
         .map_err(|e| invalid(&format!("registration document: {e}")))?;
-    verify_signature(&root.public_key, &digest, &signature, signer).map_err(|e| {
+    verify_signature(verifier_spki, &digest, signature, signer).map_err(|e| {
         invalid(&format!(
-            "the root key has a bad registration signature: {}",
+            "{who} has a bad registration signature: {}",
             e.message
         ))
     })

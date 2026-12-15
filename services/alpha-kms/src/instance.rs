@@ -25,7 +25,7 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-use crate::audit::Audit;
+use crate::audit::{self, Audit};
 use crate::body::Body;
 use crate::control::{RevisionRow, SecretPayload, load_revision};
 use crate::error::ApiError;
@@ -193,9 +193,6 @@ pub async fn attest(
         Err(e) => (e.outcome(), e.details(), None),
     };
     Audit {
-        actor_kind: "instance",
-        actor: &actor,
-        action: "attest",
         org_id,
         object: result
             .as_ref()
@@ -204,6 +201,7 @@ pub async fn attest(
         outcome,
         details,
         evidence_sha256: Some(evidence_sha256),
+        ..Audit::new("instance", &actor, "attest")
     }
     .insert(node.executor())
     .await?;
@@ -227,9 +225,10 @@ async fn check_gpu_revocation(
     for query in alpha_attest::device_ocsp_queries(gpus)? {
         let nonce = crate::random()?;
         let request = query.request(&nonce)?;
-        let (http, url) = (node.ocsp_http.clone(), node.config.nvidia_ocsp_url.clone());
+        let http = node.ocsp_http.clone();
         fetches.spawn(async move {
-            let answer = alpha_client::fetch_ocsp(&http, &url, request).await;
+            let answer =
+                alpha_client::fetch_ocsp(&http, alpha_client::NVIDIA_OCSP_URL, request).await;
             (query, nonce, answer)
         });
     }
@@ -350,19 +349,17 @@ pub async fn get_secret(
                 "issued_at": rfc3339(r.issued_at),
             })
         });
-    let (outcome, details) = match &result {
-        Ok(_) => ("ok", json!({})),
-        Err(e) => (e.outcome(), e.details()),
-    };
+    let (outcome, details) = audit::outcome_of(&result);
     Audit {
-        actor_kind: "instance",
-        actor: &identity.runtime_pubkey_sha256_hex,
-        action: "secret.get",
         org_id: Some(identity.org_id.into()),
         object: Some(format!("secret:{name}")),
         outcome,
         details,
-        evidence_sha256: None,
+        ..Audit::new(
+            "instance",
+            &identity.runtime_pubkey_sha256_hex,
+            "secret.get",
+        )
     }
     .insert(node.executor())
     .await?;
@@ -522,19 +519,13 @@ pub async fn derive_key(
         }
         Err(e) => ("unauthenticated".to_owned(), None, Err(e)),
     };
-    let (outcome, details) = match &result {
-        Ok(_) => ("ok", json!({})),
-        Err(e) => (e.outcome(), e.details()),
-    };
+    let (outcome, details) = audit::outcome_of(&result);
     Audit {
-        actor_kind: "instance",
-        actor: &actor,
-        action: "key.derive",
         org_id,
         object,
         outcome,
         details,
-        evidence_sha256: None,
+        ..Audit::new("instance", &actor, "key.derive")
     }
     .insert(node.executor())
     .await?;
