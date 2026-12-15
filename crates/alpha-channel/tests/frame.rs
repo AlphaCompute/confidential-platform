@@ -11,10 +11,8 @@ use std::time::SystemTime;
 use alpha_channel::frame::{Channel, MAX_REQUESTS, RequestFrame};
 use alpha_channel::handshake::{Expected, Initiator, Responder};
 
-const CA: &str = include_str!("../../../testdata/channel/ca.pem");
-const LEAF: &str = include_str!("../../../testdata/channel/leaf.pem");
-const LEAF_KEY: &str = include_str!("../../../testdata/channel/leaf-key.pem");
-const COMPOSE: &str = include_str!("../../../testdata/channel/app-compose.json");
+mod common;
+use common::{CA, COMPOSE, LEAF, LEAF_KEY};
 
 /// (initiator's channel, responder's channel) after one handshake.
 fn pair() -> (Channel, Channel) {

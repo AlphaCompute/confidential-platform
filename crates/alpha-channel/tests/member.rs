@@ -6,7 +6,7 @@
     clippy::arithmetic_side_effects
 )]
 
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use alpha_channel::Error;
 use alpha_channel::NamedSignature;
@@ -21,16 +21,15 @@ use p256::ecdsa::{Signature, SigningKey};
 use p256::pkcs8::EncodePublicKey;
 use serde_json::{Value, json};
 
+#[path = "common/clock.rs"]
+mod clock;
+
+use clock::at;
+
 const VECTORS: &str = include_str!("../../../testdata/member/webcrypto.json");
 
 fn vectors() -> Value {
     serde_json::from_str(VECTORS).unwrap()
-}
-
-fn at(rfc3339: &str) -> SystemTime {
-    chrono::DateTime::parse_from_rfc3339(rfc3339)
-        .unwrap()
-        .into()
 }
 
 /// The vectors' `issued_at`.

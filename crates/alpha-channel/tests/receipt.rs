@@ -10,7 +10,6 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
-use std::time::SystemTime;
 
 use alpha_channel::cert::KMS_SAN;
 use alpha_channel::receipt::{self, Expected, Receipt};
@@ -26,6 +25,11 @@ use rcgen::{
 use serde_json::value::RawValue;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+
+#[path = "common/clock.rs"]
+mod clock;
+
+use clock::at;
 
 const DEPLOY_COMPOSE: &str = include_str!("../../../testdata/manifest/05-deploy/app-compose.json");
 const DEPLOY_EXPECTED: &str = include_str!("../../../testdata/manifest/05-deploy/expected.json");
@@ -70,12 +74,6 @@ impl rcgen::SigningKey for FixedKey {
             .map_err(|_| rcgen::Error::RemoteKeyError)?;
         Ok(signature.to_der().as_bytes().to_vec())
     }
-}
-
-fn at(rfc3339: &str) -> SystemTime {
-    chrono::DateTime::parse_from_rfc3339(rfc3339)
-        .unwrap()
-        .into()
 }
 
 struct Ca {

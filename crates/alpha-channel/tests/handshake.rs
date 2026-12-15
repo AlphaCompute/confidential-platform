@@ -6,8 +6,6 @@
     clippy::arithmetic_side_effects
 )]
 
-use std::time::SystemTime;
-
 use alpha_channel::Error;
 use alpha_channel::cert::{pem_to_der, spki_sha256};
 use alpha_channel::handshake::{Expected, Initiator, Responder, ServerHello, Verified};
@@ -17,24 +15,20 @@ use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use serde_json::{Value, json};
 
-const CA: &str = include_str!("../../../testdata/channel/ca.pem");
-const LEAF: &str = include_str!("../../../testdata/channel/leaf.pem");
-const LEAF_KEY: &str = include_str!("../../../testdata/channel/leaf-key.pem");
+#[path = "common/clock.rs"]
+mod clock;
+mod common;
+use clock::at;
+use common::{CA, COMPOSE, LEAF, LEAF_KEY};
+
 const FOREIGN_CA: &str = include_str!("../../../testdata/channel/foreign-ca.pem");
 const FOREIGN_LEAF: &str = include_str!("../../../testdata/channel/foreign-leaf.pem");
 const OTHER_APP_LEAF: &str = include_str!("../../../testdata/channel/other-app-leaf.pem");
-const COMPOSE: &str = include_str!("../../../testdata/channel/app-compose.json");
 const PLATFORM_DOCUMENT: &str = include_str!("../../../testdata/channel/platform-document.json");
 
 const ORG: &str = "01920000-0000-7000-8000-000000000001";
 const APP: &str = "01920000-0000-7000-8000-000000000002";
 const NOW: &str = "2026-06-01T00:00:00Z";
-
-fn at(rfc3339: &str) -> SystemTime {
-    chrono::DateTime::parse_from_rfc3339(rfc3339)
-        .unwrap()
-        .into()
-}
 
 fn leaf_key() -> Vec<u8> {
     x509_parser::pem::parse_x509_pem(LEAF_KEY.as_bytes())
