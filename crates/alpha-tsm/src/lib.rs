@@ -38,10 +38,10 @@ pub const DSTACK_SOCKET: &str = "/var/run/dstack.sock";
 /// The host's `/sys/firmware/acpi/tables/data/CCEL`, bind-mounted outside `/sys`: a container
 /// does not see a file mounted under `/sys/firmware`, and a dstack node running this path failed
 /// to start with the table missing.
-pub const CCEL_PATH: &str = "/ccel";
-pub const RUNTIME_EVENTS_PATH: &str = "/run/log/dstack/runtime_events.log";
+const CCEL_PATH: &str = "/ccel";
+const RUNTIME_EVENTS_PATH: &str = "/run/log/dstack/runtime_events.log";
 /// The guest kernel's quote interface in a Kata TDX pod, which has no dstack guest agent.
-pub const TSM_REPORT_DIR: &str = "/sys/kernel/config/tsm/report";
+const TSM_REPORT_DIR: &str = "/sys/kernel/config/tsm/report";
 
 const DSTACK_RUNTIME_EVENT_TYPE: u32 = 0x0800_0001;
 const TEE_TYPE_TDX: u32 = 0x81;
@@ -209,11 +209,14 @@ fn check_quote(quote: &[u8], report_data: &[u8; 64]) -> Result<(), Error> {
 fn quote_from(socket: &Path, report_data: &[u8; 64]) -> Result<Vec<u8>, Error> {
     let body = get(
         socket,
-        &format!("/GetQuote?report_data=0x{}", hex(report_data)),
+        &format!("/GetQuote?report_data=0x{}", hex::encode(report_data)),
     )?;
     let reply: QuoteReply =
         serde_json::from_slice(&body).map_err(|e| Error::Agent(format!("GetQuote reply: {e}")))?;
-    unhex(reply.quote.trim().trim_start_matches("0x"))
+    hex::decode(reply.quote.trim().trim_start_matches("0x"))
+        .ok()
+        .filter(|quote| !quote.is_empty())
+        .ok_or_else(|| Error::Agent("quote is not hex".into()))
 }
 
 #[derive(Deserialize)]
@@ -310,24 +313,6 @@ fn dechunk(mut body: &[u8]) -> Result<Vec<u8>, Error> {
     }
 }
 
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-
-fn unhex(text: &str) -> Result<Vec<u8>, Error> {
-    let bad = || Error::Agent("quote is not hex".into());
-    if !text.len().is_multiple_of(2) || text.is_empty() {
-        return Err(bad());
-    }
-    text.as_bytes()
-        .chunks_exact(2)
-        .map(|pair| {
-            let pair = std::str::from_utf8(pair).map_err(|_| bad())?;
-            u8::from_str_radix(pair, 16).map_err(|_| bad())
-        })
-        .collect()
-}
-
 pub fn event_log() -> Result<Vec<EventLogEntry>, Error> {
     let ccel = fs::read(CCEL_PATH).map_err(|e| Error::Io(CCEL_PATH.into(), e))?;
     let runtime = match fs::read_to_string(RUNTIME_EVENTS_PATH) {
@@ -343,7 +328,7 @@ pub fn event_log() -> Result<Vec<EventLogEntry>, Error> {
 /// TCG PC Client event log (EFI TCG2): one SHA1-format spec-id header, then `TCG_PCR_EVENT2`
 /// records until `0xFFFFFFFF` or the end of the table. Register index 1 is RTMR0, as in
 /// dstack, and the payload is dropped the way the guest agent drops it.
-pub fn boot_events(ccel: &[u8]) -> Result<Vec<EventLogEntry>, Error> {
+fn boot_events(ccel: &[u8]) -> Result<Vec<EventLogEntry>, Error> {
     let mut input = ccel;
     let u32_at = |input: &mut &[u8]| -> Result<u32, Error> {
         let (head, rest) = input
@@ -417,7 +402,7 @@ struct RuntimeEvent {
 
 /// dstack's `runtime_events.log`: one JSON object per line, payload base64; all into RTMR3
 /// with an empty digest that the verifier recomputes.
-pub fn runtime_events(text: &str) -> Result<Vec<EventLogEntry>, Error> {
+fn runtime_events(text: &str) -> Result<Vec<EventLogEntry>, Error> {
     text.lines()
         .filter(|line| !line.trim().is_empty())
         .map(|line| {
@@ -507,7 +492,7 @@ mod tests {
 
     #[test]
     fn accepts_a_kata_quote_only_over_our_report_data() {
-        let ours: [u8; 64] = unhex(KATA_REPORT_DATA).unwrap().try_into().unwrap();
+        let ours: [u8; 64] = hex::decode(KATA_REPORT_DATA).unwrap().try_into().unwrap();
         check_quote(KATA_QUOTE, &ours).unwrap();
         let mut other = ours;
         other[63] ^= 1;
@@ -572,7 +557,7 @@ mod tests {
 
     #[test]
     fn refuses_what_is_not_a_tdx_quote() {
-        let ours: [u8; 64] = unhex(KATA_REPORT_DATA).unwrap().try_into().unwrap();
+        let ours: [u8; 64] = hex::decode(KATA_REPORT_DATA).unwrap().try_into().unwrap();
         assert!(check_quote(&KATA_QUOTE[..600], &ours).is_err());
         assert!(check_quote(&[], &ours).is_err());
         let mut garbled = KATA_QUOTE.to_vec();
@@ -585,7 +570,7 @@ mod tests {
 
     #[test]
     fn refuses_a_v5_td_body_under_a_non_tdx_header() {
-        let ours: [u8; 64] = unhex(KATA_REPORT_DATA).unwrap().try_into().unwrap();
+        let ours: [u8; 64] = hex::decode(KATA_REPORT_DATA).unwrap().try_into().unwrap();
         let v5 = |tee_type: u32| {
             let (header, rest) = KATA_QUOTE.split_at(48);
             let (report, auth) = rest.split_at(584);
