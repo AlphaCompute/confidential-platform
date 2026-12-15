@@ -381,14 +381,10 @@ impl Config {
                 optional("ALPHACOMPUTE_PLATFORM_MIN_VERSION").as_deref(),
             )?,
             &var("ALPHACOMPUTE_KMS_ENDPOINTS")?,
-            std::env::var("ALPHACOMPUTE_SECRETS").ok().as_deref(),
-            std::env::var("ALPHACOMPUTE_TLS_UPSTREAM").ok().as_deref(),
-            std::env::var("ALPHACOMPUTE_TLS_CALLER_APPS")
-                .ok()
-                .as_deref(),
-            std::env::var("ALPHACOMPUTE_TLS_UPSTREAM_READY")
-                .ok()
-                .as_deref(),
+            optional("ALPHACOMPUTE_SECRETS").as_deref(),
+            optional("ALPHACOMPUTE_TLS_UPSTREAM").as_deref(),
+            optional("ALPHACOMPUTE_TLS_CALLER_APPS").as_deref(),
+            optional("ALPHACOMPUTE_TLS_UPSTREAM_READY").as_deref(),
         )?;
         let public = alpha_client::acme::parse_public_name(
             optional("ALPHACOMPUTE_PUBLIC_NAME").as_deref(),
