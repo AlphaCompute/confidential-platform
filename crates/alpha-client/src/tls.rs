@@ -368,7 +368,9 @@ impl InstanceCert {
         Ok(Self(RwLock::new(certified_key(identity)?)))
     }
 
-    pub(crate) fn replace(&self, identity: &RuntimeIdentity) -> Result<(), Error> {
+    /// # Errors
+    /// Fails when the chain or key does not parse.
+    pub fn replace(&self, identity: &RuntimeIdentity) -> Result<(), Error> {
         let certified = certified_key(identity)?;
         *self.0.write() = certified;
         Ok(())

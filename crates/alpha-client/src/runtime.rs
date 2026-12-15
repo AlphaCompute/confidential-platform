@@ -269,7 +269,6 @@ impl Instance {
     /// Waits until the runtime reports this Instance attested, then takes its identity.
     ///
     /// # Errors
-    ///
     /// Returns an error when the runtime does not serve the identity, or when the identity's
     /// leaf or certificate chain is unusable.
     pub async fn attested(socket: RuntimeSocket) -> Result<Self, Error> {
@@ -319,7 +318,6 @@ impl Instance {
     /// [`refresh_forever`] keeps the leaf current and hands each fresh identity to `rest`.
     ///
     /// # Errors
-    ///
     /// Returns an error when the TLS configuration or the SIGTERM handler cannot be set up, or
     /// when the refresh loop gives up; the server has drained by then.
     pub async fn serve<F, E>(
