@@ -17,8 +17,8 @@ use roxmltree::{Document, Node, NodeType};
 use sha2::{Digest, Sha384};
 
 use super::{
-    BLOCKS, GpuEvidence, GpuReference, OcspQuery, PROTECTED_PCIE, add_queries, read_gpu,
-    verify_chain,
+    BLOCKS, GpuEvidence, GpuReference, OcspQuery, PROTECTED_PCIE, add_queries,
+    first_unlisted_block, read_gpu, verify_chain,
 };
 use crate::{AppraisalError, Measurement};
 
@@ -98,16 +98,10 @@ pub fn gpu_reference(
             }
         }
     }
-    for (block, value) in (1..=BLOCKS).zip(&spdm.blocks) {
-        let listed = match covered.get(&block) {
-            Some(values) => values.contains(value),
-            None => value.0 == [0; 48],
-        };
-        if !listed {
-            return Err(AppraisalError::Unknown(format!(
-                "gpu measurement block {block} is {value}, which no RIM lists"
-            )));
-        }
+    if let Some((block, value)) = first_unlisted_block(&spdm.blocks, &covered) {
+        return Err(AppraisalError::Unknown(format!(
+            "gpu measurement block {block} is {value}, which no RIM lists"
+        )));
     }
     let reference = GpuReference {
         root_sha256: leaf.root,
