@@ -320,12 +320,11 @@ pub fn wrap(
         let mut out = Mapping::new();
         for (k, v) in service {
             let v = match k.as_str() {
-                Some("secrets") => continue,
+                Some("secrets" | "ports") => continue,
                 Some("image") => {
                     let image = v.as_str().ok_or("image is not a string")?;
                     Yaml::String(pin(image, digests)?)
                 }
-                Some("ports") => continue,
                 Some("depends_on") if secrets_volume.is_some() => after_runtime(v)?,
                 _ => v,
             };
@@ -1314,14 +1313,7 @@ mod tests {
     fn pins_come_from_the_verified_platform_document() {
         let ca = rcgen::generate_simple_self_signed(vec!["kms".into()]).unwrap();
         let revision = compose_hash("{}");
-        let document = |pem: &str| {
-            json!({
-                "version": 4, "issued_at": "2026-09-14T00:00:00Z",
-                "policy": { "tcb_statuses": ["UpToDate"], "tolerated_advisories": [] },
-                "reference_values": [], "kms_ca_pem": pem,
-                "kms_revisions": [{ "compose_hash": revision, "build": "b", "source_url": "u" }]
-            })
-        };
+        let document = |pem: &str| crate::sign::document(4, pem, revision);
         let key = ed25519_dalek::SigningKey::from_bytes(&[8u8; 32]);
         let image = format!(
             "ghcr.io/alphacompute/alpha-runtime@sha256:{}",
