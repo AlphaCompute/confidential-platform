@@ -12,7 +12,7 @@ use crate::{Node, audit};
 
 pub const RELOAD_EVERY: Duration = Duration::from_secs(300);
 
-pub use alpha_client::platform::SignedDocument;
+use alpha_client::platform::SignedDocument;
 
 #[derive(Debug)]
 pub struct Verified {
@@ -173,7 +173,6 @@ mod tests {
             substrate: alpha_tsm::Substrate::Kata,
             kms_endpoints: vec![],
             platform_document_url: url,
-            nvidia_ocsp_url: String::new(),
             #[cfg(feature = "dev-root")]
             dev_root_kek: None,
         };

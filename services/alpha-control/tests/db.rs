@@ -79,7 +79,6 @@ async fn start_kms(
         substrate: alpha_tsm::Substrate::Dstack,
         kms_endpoints: vec![],
         platform_document_url: url.to_owned(),
-        nvidia_ocsp_url: String::new(),
     };
     let node = alpha_kms::Node::new(
         pool,
