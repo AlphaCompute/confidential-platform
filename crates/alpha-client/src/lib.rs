@@ -434,6 +434,20 @@ pub fn http() -> reqwest::ClientBuilder {
         .timeout(REQUEST_TIMEOUT)
 }
 
+/// `https://host[:port]` without a path, credentials, query or fragment, trailing slash trimmed.
+#[must_use]
+pub fn origin(raw: &str) -> Option<String> {
+    let url = reqwest::Url::parse(raw).ok()?;
+    (url.scheme() == "https"
+        && url.host_str().is_some()
+        && url.path() == "/"
+        && url.query().is_none()
+        && url.fragment().is_none()
+        && url.username().is_empty()
+        && url.password().is_none())
+    .then(|| url.as_str().trim_end_matches('/').to_owned())
+}
+
 /// A builder for a connection pinned to `pin` (none: any chain, as the caller then checks the
 /// peer itself). It follows no redirect, which would leave the pinned peer, and uses no proxy.
 /// It sets no timeout: each caller picks its own.

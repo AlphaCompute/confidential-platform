@@ -269,22 +269,13 @@ pub fn parse_inference(
             ));
         }
     };
-    let origin = reqwest::Url::parse(url.trim()).ok().filter(|u| {
-        u.scheme() == "https"
-            && u.host_str().is_some()
-            && u.path() == "/"
-            && u.query().is_none()
-            && u.fragment().is_none()
-            && u.username().is_empty()
-            && u.password().is_none()
-    });
-    let Some(origin) = origin else {
+    let Some(origin) = alpha_client::origin(url) else {
         return Err(Error::Config(
             "ALPHACOMPUTE_INFERENCE_URL is not an https origin without a path".into(),
         ));
     };
     Ok(Some(InferenceFront {
-        url: origin.as_str().trim_end_matches('/').to_owned(),
+        url: origin,
         revisions: parse_revisions("ALPHACOMPUTE_INFERENCE_REVISIONS", revisions)?,
     }))
 }

@@ -34,25 +34,12 @@ pub struct ModelServer {
     pub revisions: Vec<ComposeHash>,
 }
 
-/// `https://host[:port]` without a path, credentials, query or fragment, trailing slash trimmed.
-pub fn origin(raw: &str) -> Option<String> {
-    let url = reqwest::Url::parse(raw).ok()?;
-    (url.scheme() == "https"
-        && url.host_str().is_some()
-        && url.path() == "/"
-        && url.query().is_none()
-        && url.fragment().is_none()
-        && url.username().is_empty()
-        && url.password().is_none())
-    .then(|| url.as_str().trim_end_matches('/').to_owned())
-}
-
 /// `MODEL_SERVERS`: a JSON object of model id to `{url, revisions}`.
 pub fn parse(raw: &str) -> Result<BTreeMap<String, ModelServer>, Error> {
     let mut servers: BTreeMap<String, ModelServer> =
         serde_json::from_str(raw).map_err(|e| Error::internal(format!("MODEL_SERVERS: {e}")))?;
     for (model, server) in &mut servers {
-        server.url = origin(&server.url).ok_or_else(|| {
+        server.url = alpha_client::origin(&server.url).ok_or_else(|| {
             Error::internal(format!(
                 "MODEL_SERVERS[{model}].url must be an https origin without a path"
             ))

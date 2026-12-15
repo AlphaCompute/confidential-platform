@@ -43,7 +43,7 @@ pub async fn put(
             "model must be 1 to {MODEL_MAX} bytes"
         )));
     }
-    server.url = own::origin(&server.url)
+    server.url = alpha_client::origin(&server.url)
         .ok_or_else(|| Error::BadRequest("url must be an https origin without a path".into()))?;
     if server.revisions.is_empty() {
         return Err(Error::BadRequest("revisions names no Revision".into()));
