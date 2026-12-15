@@ -6,7 +6,7 @@
 use std::error::Error;
 use std::sync::Arc;
 
-use alpha_client::runtime::{Clients, Instance, RuntimeIdentity, RuntimeSocket};
+use alpha_client::runtime::{Clients, Instance, RuntimeSocket};
 use alpha_cpu_app::{AppState, router};
 use tokio::net::TcpListener;
 
@@ -24,11 +24,6 @@ async fn main() {
     std::process::exit(code);
 }
 
-/// The leaf is all this App keeps from the runtime.
-async fn nothing_else(_: RuntimeIdentity) -> Result<(), alpha_client::Error> {
-    Ok(())
-}
-
 async fn run() -> Result<(), Box<dyn Error>> {
     let instance = Instance::attested(RuntimeSocket::default()).await?;
     let app = router(Arc::new(AppState::new(
@@ -38,7 +33,9 @@ async fn run() -> Result<(), Box<dyn Error>> {
 
     let listener = TcpListener::bind(("0.0.0.0", PORT)).await?;
     instance
-        .serve(listener, Clients::Any, app, nothing_else)
+        .serve(listener, Clients::Any, app, |_| async {
+            Ok::<(), alpha_client::Error>(())
+        })
         .await?;
     Ok(())
 }
