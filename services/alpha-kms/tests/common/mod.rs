@@ -694,6 +694,11 @@ impl Passkey {
     }
 }
 
+/// The App `k3-app.toml` names in its `[data]`.
+pub fn kata_app() -> AppId {
+    "0199e000-0000-7000-8000-00000000a11d".parse().unwrap()
+}
+
 pub fn code(reply: &Value) -> &str {
     reply["error"]["code"].as_str().unwrap_or("")
 }

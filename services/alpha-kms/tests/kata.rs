@@ -19,11 +19,6 @@ use ed25519_dalek::SigningKey;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
-/// The App `k3-app.toml` names in its `[data]`.
-fn kata_app() -> AppId {
-    "0199e000-0000-7000-8000-00000000a11d".parse().unwrap()
-}
-
 fn k3() -> String {
     text(KATA, "k3-app.toml")
 }

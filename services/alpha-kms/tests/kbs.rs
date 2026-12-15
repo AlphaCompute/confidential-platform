@@ -28,10 +28,6 @@ use sha2::{Digest, Sha256};
 
 const VALUE: &[u8] = br#"{"auths":{"registry.example":{"auth":"dXNlcjpwYXNz"}}}"#;
 
-fn kata_app() -> AppId {
-    "0199e000-0000-7000-8000-00000000a11d".parse().unwrap()
-}
-
 fn tee_secret() -> p256::SecretKey {
     p256::SecretKey::from_bytes(&[0x11u8; 32].into()).unwrap()
 }
