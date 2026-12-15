@@ -11,7 +11,6 @@ The platform's inference front: an App of its own. A model listed in `MODEL_SERV
 | `UPSTREAM_URL` | RedPill's OpenAI-compatible base, `/v1` included, `https://` only (e.g. `https://api.redpill.ai/v1`) |
 | `PCCS_URL` | PCCS for DCAP collateral, fetched at most once a minute per model (`https://` only) |
 | `UPSTREAM_POLICY` | JSON of `alpha_attest::Policy` (`tcb_statuses`, `tolerated_advisories`) the report's quote must satisfy |
-| `APP_CONCURRENCY_PER_ORG` | optional, default 4: completions the Apps of one organization may have in flight at once on this replica |
 
 The three `UPSTREAM_*`/`PCCS_*` variables are required only when some model in `MODELS` is not in `MODEL_SERVERS`.
 
@@ -23,7 +22,7 @@ A tenant's key is `sk-alpha-<id>_<secret>`: the key's UUIDv7 and 32 random bytes
 
 ## App callers
 
-A request with no bearer, over a connection whose client presented an Instance leaf chained to the KMS CA, is an App's: its organization and App come from the leaf's `alphacompute://<org>/<app>/<key>` SAN. The leaf is checked in the handshake; a leaf of another CA fails it, and a leaf without an Instance's SANs answers `401`. An App reaches only the models of `MODEL_SERVERS`, never RedPill nor an organization's registered server: any other model answers `404 model_not_found`, and `/v1/models` lists only ours. Each organization has at most `APP_CONCURRENCY_PER_ORG` completions in flight on a replica, until the answer's body ends; one more answers `429 rate_limit_exceeded`. The slots are per replica, so N replicas admit N times the cap.
+A request with no bearer, over a connection whose client presented an Instance leaf chained to the KMS CA, is an App's: its organization and App come from the leaf's `alphacompute://<org>/<app>/<key>` SAN. The leaf is checked in the handshake; a leaf of another CA fails it, and a leaf without an Instance's SANs answers `401`. An App reaches only the models of `MODEL_SERVERS`, never RedPill nor an organization's registered server: any other model answers `404 model_not_found`, and `/v1/models` lists only ours. Each organization has at most 4 completions in flight on a replica, until the answer's body ends; one more answers `429 rate_limit_exceeded`. The slots are per replica, so N replicas admit N times the cap.
 
 ## Usage
 

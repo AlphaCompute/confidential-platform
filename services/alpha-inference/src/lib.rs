@@ -107,21 +107,11 @@ impl Config {
         } else {
             Some(External::build(&get)?)
         };
-        let app_concurrency_per_org = match get("APP_CONCURRENCY_PER_ORG") {
-            None => 4,
-            Some(raw) => raw
-                .parse()
-                .ok()
-                .filter(|n| (1..=Semaphore::MAX_PERMITS).contains(n))
-                .ok_or_else(|| {
-                    Error::internal("APP_CONCURRENCY_PER_ORG must be a positive integer")
-                })?,
-        };
         Ok(Config {
             models,
             own,
             external,
-            app_concurrency_per_org,
+            app_concurrency_per_org: 4,
         })
     }
 
@@ -479,15 +469,6 @@ async fn model_server(
     state.org_clients.get(key.org_id, model, &server).map(Some)
 }
 
-fn verify_error(outcome: upstream::VerifyOutcome, model: &str) -> Error {
-    match outcome {
-        upstream::VerifyOutcome::Unverified(_) => Error::UpstreamUnverified,
-        upstream::VerifyOutcome::UnknownModel => {
-            Error::internal(format!("{model} has no verification slot"))
-        }
-    }
-}
-
 async fn verified_external<'a>(
     state: &'a AppState,
     model: &str,
@@ -499,7 +480,7 @@ async fn verified_external<'a>(
     let client = upstream
         .verified(model)
         .await
-        .map_err(|outcome| verify_error(outcome, model))?;
+        .map_err(|_| Error::UpstreamUnverified)?;
     Ok((upstream, client))
 }
 
@@ -525,13 +506,9 @@ async fn list_models(
         .as_ref()
         .filter(|_| !matches!(caller, Some(Caller::App { .. })));
     if let Some(upstream) = external {
-        let listed = upstream.list_models().await;
-        let entries = listed
-            .get("data")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        let allowed: Vec<Value> = entries
+        let allowed: Vec<Value> = upstream
+            .list_models()
+            .await
             .into_iter()
             .filter(|m| {
                 m.get("id")
@@ -637,8 +614,7 @@ async fn chat_completions(
             }
         }
     };
-    let status = StatusCode::from_u16(upstream_response.status().as_u16())
-        .unwrap_or(StatusCode::BAD_GATEWAY);
+    let status = upstream_response.status();
     let content_type = upstream_response
         .headers()
         .get(header::CONTENT_TYPE)

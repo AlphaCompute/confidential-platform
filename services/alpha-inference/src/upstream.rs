@@ -1,9 +1,5 @@
-//! The gateway check: before any request for a model is forwarded, fetch RedPill's attestation report
-//! for it over an unpinned connection, verify the TDX quote with `alpha_attest::verify_quote`
-//! and that its `report_data` binds the fresh nonce to the signing address RedPill returned
-//! and the SPKI our own connection observed, then pin all forwarding for that model to that
-//! SPKI for 60 seconds. Every failure — network, shape, collateral, quote or policy — leaves
-//! the model unverified; nothing is ever forwarded on a failure.
+//! The gateway check: a model is forwarded to only after RedPill's attestation report binds a fresh nonce, its signing
+//! address and our observed SPKI; forwarding is then pinned to that SPKI for 60 seconds.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -16,7 +12,6 @@ use tokio::sync::Mutex;
 
 use crate::{COMPLETION_TIMEOUT, Config, Error};
 
-/// A verification is trusted for one minute; older than that, the check runs again.
 const VERIFIED_TTL: Duration = Duration::from_secs(60);
 const REPORT_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -28,18 +23,11 @@ pub enum Reason {
     /// The report endpoint could not be reached at all (refused, timed out, or the OS RNG
     /// that mints the nonce is unavailable — no request can be sent without one).
     Fetch,
-    /// The report endpoint answered, but not with 2xx.
     Status,
-    /// The answer was not the report this code expects: not JSON, or missing a field.
     Shape,
-    /// DCAP collateral for the quote could not be fetched from the PCCS.
     Collateral,
-    /// The quote itself does not verify (tampered, or does not appraise against the PCCS).
     Quote,
-    /// The quote verifies, but its TCB status or advisories are outside the measured policy.
     Policy,
-    /// The quote verifies and passes policy, but its `report_data` does not bind this nonce
-    /// and this connection's SPKI.
     Binding,
 }
 
@@ -57,40 +45,25 @@ impl Reason {
     }
 }
 
-/// What `Upstream::verified` can refuse with.
-#[derive(Clone, Copy, Debug)]
-pub enum VerifyOutcome {
-    Unverified(Reason),
-    /// Defensive: `model` is not one of the slots built at startup. The router only ever
-    /// calls `verified` after `Config::allows`, so this should not be reachable.
-    UnknownModel,
-}
-
-/// The two fields the check reads from RedPill's `GET /v1/attestation/report?version=2` body.
 #[derive(Debug, Deserialize)]
 struct Report {
     signing_address: String,
     intel_quote: String,
 }
 
-/// A model's last gateway check: when, and what it found — a client that will only ever
-/// complete a handshake against the attested SPKI, or why it refused to trust one. Caching the
-/// failure too (not just the success) is what makes the per-model lock a true single flight:
-/// two callers racing a cold model share the one fetch's outcome, not just its happy path.
+/// A model's last check, failure included, so callers racing a cold model share one fetch's outcome.
 struct Checked {
     at: SystemTime,
     outcome: Result<reqwest::Client, Reason>,
 }
 
-/// The gateway check over the allowlisted models. One `Mutex` per model, built once at startup —
-/// nothing is inserted at runtime, so the mutex is the single flight for that model's check.
+/// One `Mutex` per model, built at startup: the single flight for that model's check.
 pub struct Upstream {
     upstream_url: String,
     pccs_url: String,
     policy: Policy,
     slots: HashMap<String, Mutex<Option<Checked>>>,
-    /// Never pinned, never given the provider key: it only reads the report that says which
-    /// key to pin to next.
+    /// Never pinned, never given the provider key.
     report_client: reqwest::Client,
     now: Clock,
 }
@@ -124,9 +97,6 @@ fn pinned_client(spki: &[u8]) -> Result<reqwest::Client, Error> {
         .map_err(|e| Error::internal(format!("forwarding client: {e}")))
 }
 
-/// `report_data`'s first half binds the signing address and the connection's SPKI; the second
-/// half is the nonce. Never sliced — `split_first_chunk` and `try_into` on a mismatched length
-/// simply fail the comparison rather than panic.
 fn binding_matches(
     report_data: &[u8; 64],
     signing_address: &[u8],
@@ -148,18 +118,15 @@ fn binding_matches(
     address_spki_hash.as_slice() == expected.as_slice() && bound_nonce == nonce
 }
 
-/// Pure: DCAP-verifies `report`'s quote against `collateral` and `policy`, then checks that
-/// its `report_data` binds `nonce` to `spki` — the connection's observed key, not anything the
-/// report claims about itself.
 fn check_report(
     report: &Report,
+    quote: &[u8],
     spki: &[u8],
     nonce: &[u8; 32],
     collateral: &Collateral,
     policy: &Policy,
     now: SystemTime,
 ) -> Result<(), Reason> {
-    let quote = hex::decode(&report.intel_quote).map_err(|_| Reason::Shape)?;
     let signing_address = report
         .signing_address
         .strip_prefix("0x")
@@ -167,7 +134,7 @@ fn check_report(
         .ok_or(Reason::Shape)?;
 
     let verified =
-        alpha_attest::verify_quote(&quote, collateral, policy, now).map_err(|e| match e {
+        alpha_attest::verify_quote(quote, collateral, policy, now).map_err(|e| match e {
             alpha_attest::AppraisalError::PolicyDenied(_) => Reason::Policy,
             alpha_attest::AppraisalError::Failed(_) | alpha_attest::AppraisalError::Unknown(_) => {
                 Reason::Quote
@@ -187,8 +154,6 @@ impl Upstream {
         Self::build(config, Arc::new(SystemTime::now), REPORT_TIMEOUT)
     }
 
-    /// `now` and `report_timeout` are injected so tests never wait out a real clock or a real
-    /// network timeout.
     pub fn build(
         config: &Config,
         now: Clock,
@@ -215,20 +180,15 @@ impl Upstream {
         &self.upstream_url
     }
 
-    /// A client pinned to `model`'s attested key, checked within the last minute — running
-    /// the check again first if the last one is older than that, or there was none yet. Whatever
-    /// that fetch finds — success or failure — is what every caller waiting on the same
-    /// model's lock gets back; nothing here starts a second fetch while one is in flight.
-    pub async fn verified(&self, model: &str) -> Result<reqwest::Client, VerifyOutcome> {
-        let Some(slot) = self.slots.get(model) else {
-            return Err(VerifyOutcome::UnknownModel);
-        };
+    /// A client pinned to `model`'s attested key, rechecking when the last check is older than the TTL.
+    pub async fn verified(&self, model: &str) -> Result<reqwest::Client, Reason> {
+        let slot = self.slots.get(model).ok_or(Reason::Fetch)?;
         let mut guard = slot.lock().await;
         let now = (self.now)();
         if let Some(checked) = guard.as_ref()
             && now.duration_since(checked.at).unwrap_or(Duration::MAX) < VERIFIED_TTL
         {
-            return checked.outcome.clone().map_err(VerifyOutcome::Unverified);
+            return checked.outcome.clone();
         }
         let outcome = self.check(model, now).await;
         if let Err(reason) = &outcome {
@@ -244,11 +204,10 @@ impl Upstream {
             at: now,
             outcome: outcome.clone(),
         });
-        outcome.map_err(VerifyOutcome::Unverified)
+        outcome
     }
 
-    /// The pinned connection for `model` failed after a passing check; the next call to
-    /// `verified` runs the check again instead of reusing a client that just proved stale.
+    /// Drops the cached check so the next `verified` runs it again.
     pub async fn forget(&self, model: &str) {
         if let Some(slot) = self.slots.get(model) {
             *slot.lock().await = None;
@@ -297,14 +256,21 @@ impl Upstream {
             .await
             .map_err(|_| Reason::Collateral)?;
 
-        check_report(&report, &spki, &nonce, &collateral, &self.policy, now)?;
+        check_report(
+            &report,
+            &quote,
+            &spki,
+            &nonce,
+            &collateral,
+            &self.policy,
+            now,
+        )?;
 
         pinned_client(&spki).map_err(|_| Reason::Binding)
     }
 
-    /// RedPill's public model listing, over the report client, without the provider key — it
-    /// carries no conversation. Any failure is treated as an empty listing.
-    pub async fn list_models(&self) -> serde_json::Value {
+    /// Fetched without the provider key; any failure is an empty listing.
+    pub async fn list_models(&self) -> Vec<serde_json::Value> {
         let fetch = async {
             let response = self
                 .report_client
@@ -312,9 +278,14 @@ impl Upstream {
                 .send()
                 .await
                 .ok()?;
-            response.error_for_status().ok()?.json().await.ok()
+            let mut body: serde_json::Value =
+                response.error_for_status().ok()?.json().await.ok()?;
+            match body.get_mut("data")?.take() {
+                serde_json::Value::Array(data) => Some(data),
+                _ => None,
+            }
         };
-        fetch.await.unwrap_or(serde_json::Value::Null)
+        fetch.await.unwrap_or_default()
     }
 }
 
@@ -342,8 +313,6 @@ mod tests {
         alpha_client::tls::spki_of(cert.as_ref()).unwrap()
     }
 
-    /// The real capture's report, nonce, SPKI, collateral, policy and clock — a baseline every
-    /// golden test uses as is or mutates exactly one field of.
     fn golden_inputs() -> (Report, [u8; 32], Vec<u8>, Collateral, Policy, SystemTime) {
         let report: Report = serde_json::from_str(&read("report.json")).unwrap();
         let nonce: [u8; 32] = alpha_core::hex_bytes(read("nonce.hex").trim()).unwrap();
@@ -360,11 +329,23 @@ mod tests {
         (report, nonce, spki, collateral, policy, now)
     }
 
+    fn check_decoded(
+        report: &Report,
+        spki: &[u8],
+        nonce: &[u8; 32],
+        collateral: &Collateral,
+        policy: &Policy,
+        now: SystemTime,
+    ) -> Result<(), Reason> {
+        let quote = hex::decode(&report.intel_quote).unwrap();
+        check_report(report, &quote, spki, nonce, collateral, policy, now)
+    }
+
     #[test]
     fn check_report_accepts_the_redpill_capture() {
         let (report, nonce, spki, collateral, policy, now) = golden_inputs();
         assert_eq!(
-            check_report(&report, &spki, &nonce, &collateral, &policy, now),
+            check_decoded(&report, &spki, &nonce, &collateral, &policy, now),
             Ok(())
         );
     }
@@ -374,7 +355,7 @@ mod tests {
         let (report, mut nonce, spki, collateral, policy, now) = golden_inputs();
         nonce[0] ^= 0xff;
         assert_eq!(
-            check_report(&report, &spki, &nonce, &collateral, &policy, now),
+            check_decoded(&report, &spki, &nonce, &collateral, &policy, now),
             Err(Reason::Binding)
         );
     }
@@ -384,7 +365,7 @@ mod tests {
         let (report, nonce, _spki, collateral, policy, now) = golden_inputs();
         let wrong_spki = spki_of_pem(&read("tee.redpill.ai.pem"));
         assert_eq!(
-            check_report(&report, &wrong_spki, &nonce, &collateral, &policy, now),
+            check_decoded(&report, &wrong_spki, &nonce, &collateral, &policy, now),
             Err(Reason::Binding)
         );
     }
@@ -403,7 +384,7 @@ mod tests {
         *c = if *c == '0' { '1' } else { '0' };
         report.intel_quote = chars.into_iter().collect();
         assert_eq!(
-            check_report(&report, &spki, &nonce, &collateral, &policy, now),
+            check_decoded(&report, &spki, &nonce, &collateral, &policy, now),
             Err(Reason::Quote)
         );
     }
@@ -416,7 +397,7 @@ mod tests {
             tolerated_advisories: vec![],
         };
         assert_eq!(
-            check_report(&report, &spki, &nonce, &collateral, &policy, now),
+            check_decoded(&report, &spki, &nonce, &collateral, &policy, now),
             Err(Reason::Policy)
         );
     }
@@ -426,7 +407,7 @@ mod tests {
         let (report, nonce, spki, collateral, policy, now) = golden_inputs();
         let ten_years = Duration::from_secs(10 * 365 * 86400);
         assert_eq!(
-            check_report(
+            check_decoded(
                 &report,
                 &spki,
                 &nonce,
@@ -469,7 +450,7 @@ mod tests {
         .await;
         assert!(matches!(
             upstream.verified("m1").await.unwrap_err(),
-            VerifyOutcome::Unverified(Reason::Fetch)
+            Reason::Fetch
         ));
     }
 
@@ -481,7 +462,7 @@ mod tests {
             build_upstream(&base, &["m1"], Duration::from_secs(5), SystemTime::now()).await;
         assert!(matches!(
             upstream.verified("m1").await.unwrap_err(),
-            VerifyOutcome::Unverified(Reason::Status)
+            Reason::Status
         ));
         assert_eq!(hits.load(Ordering::SeqCst), 1);
         assert_eq!(completions.load(Ordering::SeqCst), 0);
@@ -499,7 +480,7 @@ mod tests {
             build_upstream(&base, &["m1"], Duration::from_millis(50), SystemTime::now()).await;
         assert!(matches!(
             upstream.verified("m1").await.unwrap_err(),
-            VerifyOutcome::Unverified(Reason::Fetch)
+            Reason::Fetch
         ));
     }
 
@@ -511,7 +492,7 @@ mod tests {
             build_upstream(&base, &["m1"], Duration::from_secs(5), SystemTime::now()).await;
         assert!(matches!(
             upstream.verified("m1").await.unwrap_err(),
-            VerifyOutcome::Unverified(Reason::Shape)
+            Reason::Shape
         ));
     }
 
@@ -523,10 +504,7 @@ mod tests {
             let upstream =
                 build_upstream(&base, &["m1"], Duration::from_secs(5), SystemTime::now()).await;
             assert!(
-                matches!(
-                    upstream.verified("m1").await.unwrap_err(),
-                    VerifyOutcome::Unverified(Reason::Shape)
-                ),
+                matches!(upstream.verified("m1").await.unwrap_err(), Reason::Shape),
                 "{body}"
             );
         }
@@ -561,7 +539,7 @@ mod tests {
         *clock_cell.lock() = start + VERIFIED_TTL + Duration::from_secs(1);
         assert!(matches!(
             upstream.verified("m1").await.unwrap_err(),
-            VerifyOutcome::Unverified(Reason::Status)
+            Reason::Status
         ));
         assert_eq!(
             hits.load(Ordering::SeqCst),
@@ -591,18 +569,11 @@ mod tests {
                 async move { upstream.verified("m1").await }
             }
         );
-        assert!(matches!(
-            a.unwrap_err(),
-            VerifyOutcome::Unverified(Reason::Status)
-        ));
-        assert!(matches!(
-            b.unwrap_err(),
-            VerifyOutcome::Unverified(Reason::Status)
-        ));
+        assert!(matches!(a.unwrap_err(), Reason::Status));
+        assert!(matches!(b.unwrap_err(), Reason::Status));
         assert_eq!(hits.load(Ordering::SeqCst), 1);
     }
 
-    /// Serves `app` on a loopback port and returns its base URL.
     async fn spawn_router(app: axum::Router) -> String {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -625,8 +596,6 @@ mod tests {
         (der, PrivatePkcs8KeyDer::from(key.serialize_der()), spki)
     }
 
-    /// A bare TLS server (no HTTP framework needed beyond one hyper service_fn) that records
-    /// every request it actually receives — a failed handshake never reaches it.
     async fn spawn_tls_fake(
         cert: CertificateDer<'static>,
         key: PrivatePkcs8KeyDer<'static>,
@@ -635,60 +604,35 @@ mod tests {
         Arc<AtomicUsize>,
         Arc<parking_lot::Mutex<Option<String>>>,
     ) {
-        let server_config =
+        let server_config = Arc::new(
             rustls::ServerConfig::builder_with_provider(alpha_client::tls::provider())
                 .with_protocol_versions(&[&rustls::version::TLS13])
                 .unwrap()
                 .with_no_client_auth()
                 .with_single_cert(vec![cert], PrivateKeyDer::Pkcs8(key))
-                .unwrap();
-        let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(server_config));
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
+                .unwrap(),
+        );
         let hits = Arc::new(AtomicUsize::new(0));
-        let last_auth: Arc<parking_lot::Mutex<Option<String>>> =
-            Arc::new(parking_lot::Mutex::new(None));
-        {
+        let last_auth = Arc::new(parking_lot::Mutex::new(None));
+        let app = axum::Router::new().fallback({
             let hits = hits.clone();
             let last_auth = last_auth.clone();
-            tokio::spawn(async move {
-                loop {
-                    let Ok((stream, _)) = listener.accept().await else {
-                        return;
-                    };
-                    let acceptor = acceptor.clone();
-                    let hits = hits.clone();
-                    let last_auth = last_auth.clone();
-                    tokio::spawn(async move {
-                        let Ok(tls) = acceptor.accept(stream).await else {
-                            return;
-                        };
-                        let hits = hits.clone();
-                        let last_auth = last_auth.clone();
-                        let service = hyper::service::service_fn(
-                            move |req: hyper::Request<hyper::body::Incoming>| {
-                                hits.fetch_add(1, Ordering::SeqCst);
-                                *last_auth.lock() = req
-                                    .headers()
-                                    .get(hyper::header::AUTHORIZATION)
-                                    .and_then(|v| v.to_str().ok())
-                                    .map(String::from);
-                                async move {
-                                    Ok::<_, std::convert::Infallible>(hyper::Response::new(
-                                        http_body_util::Full::new(hyper::body::Bytes::new()),
-                                    ))
-                                }
-                            },
-                        );
-                        let _ = hyper_util::server::conn::auto::Builder::new(
-                            hyper_util::rt::TokioExecutor::new(),
-                        )
-                        .serve_connection(hyper_util::rt::TokioIo::new(tls), service)
-                        .await;
-                    });
-                }
-            });
-        }
+            move |headers: axum::http::HeaderMap| async move {
+                hits.fetch_add(1, Ordering::SeqCst);
+                *last_auth.lock() = headers
+                    .get(axum::http::header::AUTHORIZATION)
+                    .and_then(|v| v.to_str().ok())
+                    .map(String::from);
+            }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(alpha_client::tls::serve(
+            listener,
+            server_config,
+            app,
+            std::future::pending(),
+        ));
         (format!("https://{addr}"), hits, last_auth)
     }
 
@@ -723,8 +667,7 @@ mod tests {
         assert_eq!(hits_a.load(Ordering::SeqCst), 0);
     }
 
-    /// The full round trip through the router: a caller's own bearer authenticates the
-    /// request, but only the provider key ever reaches the (attested-key-pinned) upstream.
+    /// A caller's bearer authenticates; only the provider key reaches the upstream.
     #[tokio::test]
     async fn chat_completions_forwards_the_provider_key_never_the_callers_bearer() {
         let (cert, key, spki) = self_signed_leaf();
@@ -777,8 +720,7 @@ mod tests {
         .unwrap()
     }
 
-    /// Proves the whole front end to end against the live RedPill gateway: a caller with its
-    /// bearer only gets an answer after the gateway check verified RedPill for real.
+    /// End to end against the live RedPill gateway.
     #[tokio::test]
     #[ignore = "hits the live RedPill API; run with REDPILL_API_KEY set, via --include-ignored"]
     async fn a_caller_with_its_bearer_gets_a_streamed_answer_after_live_verification() {
