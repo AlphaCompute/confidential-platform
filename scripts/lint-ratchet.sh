@@ -3,6 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 baseline=lint-baseline.tsv
+biome=${BIOME:-$(command -v biome || echo "npx --yes @biomejs/biome@2.6.10")}
 
 clippy_flags=(
   -W clippy::pedantic
@@ -82,7 +83,7 @@ zizmor() {
 }
 
 biome() {
-  run "0 1" biome lint --reporter=json |
+  run "0 1" $biome lint --reporter=json |
     jq -rs '.[0] | if .summary == null then error("biome printed no summary") else .diagnostics[]
     | (.category // "unknown") | sub("^lint/"; "") end' | count biome
 }
