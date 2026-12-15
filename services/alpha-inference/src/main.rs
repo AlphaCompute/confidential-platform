@@ -1,9 +1,5 @@
-//! Thin entrypoint: attest, read this Instance's identity and its Secrets (the provider key only
-//! when some model goes to the external provider), migrate the front's own database, then serve the `/v1` routes over TLS on
-//! `:8443` until SIGTERM, refreshing the leaf and the Secrets every five minutes. A failed read of the Secrets is retried; a lost identity ends the process: the
-//! runtime is gone when the Revision is revoked, and the front must not go on serving with what
-//! it read before. `alpha-inference migrate` stops after the migration. All logic lives in `run`, which maps every error to a non-zero exit and never
-//! panics.
+//! Thin entrypoint: attest, read the Secrets, migrate the database, then serve `/v1` over TLS on `:8443` until SIGTERM.
+//! All logic lives in `run`, which maps every error to a non-zero exit and never panics.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -35,13 +31,7 @@ async fn main() {
 
 async fn read_secrets(runtime: &RuntimeSocket, external: bool) -> Result<Secrets, Error> {
     let provider_key = if external {
-        let key = runtime
-            .secret("redpill-api-key")
-            .await
-            .map_err(|e| Error::internal(format!("secret redpill-api-key: {e}")))?;
-        Some(Zeroizing::new(String::from_utf8(key.to_vec()).map_err(
-            |_| Error::internal("redpill-api-key is not utf8"),
-        )?))
+        Some(secret_text(runtime, "redpill-api-key").await?)
     } else {
         None
     };
@@ -59,14 +49,19 @@ async fn secret(runtime: &RuntimeSocket, name: &str) -> Result<Zeroizing<Vec<u8>
         .map_err(|e| Error::internal(format!("secret {name}: {e}")))
 }
 
+async fn secret_text(runtime: &RuntimeSocket, name: &str) -> Result<Zeroizing<String>, Error> {
+    String::from_utf8(secret(runtime, name).await?.to_vec())
+        .map(Zeroizing::new)
+        .map_err(|_| Error::internal(format!("{name} is not utf8")))
+}
+
 async fn run() -> Result<(), Error> {
     let config = Config::from_env()?;
     let instance = Instance::attested(RuntimeSocket::default())
         .await
         .map_err(|e| Error::internal(e.to_string()))?;
     let runtime = instance.socket();
-    let database_url = String::from_utf8(secret(runtime, "inference-database-url").await?.to_vec())
-        .map_err(|_| Error::internal("inference-database-url is not utf8"))?;
+    let database_url = secret_text(runtime, "inference-database-url").await?;
     let pool = PgPoolOptions::new()
         .max_connections(8)
         .connect(&database_url)
