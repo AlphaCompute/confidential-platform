@@ -1,9 +1,5 @@
-//! The broker's end of the inner channel: `POST /channel` answers a page's handshake with this
-//! Instance's leaf and compose, and every member route arrives as one request frame on such a
-//! channel and answers with one sealed line. The tenant's backend relays both and reads neither.
 //! A body that is not a frame, a frame for another route, a frame opened before and an unknown
-//! channel are refused in plaintext before anything runs; everything after the frame opens,
-//! refusals included, is sealed.
+//! channel are refused in plaintext before anything runs; everything after the frame opens is sealed.
 
 use std::collections::HashMap;
 use std::sync::Arc;

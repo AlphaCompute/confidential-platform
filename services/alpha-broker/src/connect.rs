@@ -1,7 +1,5 @@
-//! The member's routes: start a connect, finish it with the provider's code, list the
-//! connections, disconnect one. Each arrives sealed on a channel and carries a document signed by
-//! the member's key; the member is that key and nothing else. The connect bearer only admits the
-//! tenant's relay.
+//! The member is the key that signed the document and nothing else. The connect bearer only
+//! admits the tenant's relay.
 
 use std::sync::Arc;
 use std::time::SystemTime;

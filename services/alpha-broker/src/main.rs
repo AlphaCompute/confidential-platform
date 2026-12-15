@@ -1,10 +1,5 @@
-//! Thin entrypoint: attest, read this Instance's identity, its Secrets and the connectors key
-//! from the runtime socket, migrate the broker's own database, then serve over TLS on `:8443`,
-//! accepting client certificates that chain to the KMS CA, until SIGTERM, refreshing the leaf
-//! (for TLS and for the channel handshake), the Secrets and the key every five minutes. A failed
-//! read of the Secrets is retried; a lost identity ends the process: the runtime is gone when the
-//! Revision is revoked, and the broker must not go on serving with what it read before.
-//! `alpha-broker migrate` stops after the migration. Every error is a non-zero exit.
+//! A lost identity ends the process: the runtime is gone when the Revision is revoked, and the
+//! broker must not go on serving with what it read before.
 
 use std::collections::HashMap;
 use std::sync::Arc;
