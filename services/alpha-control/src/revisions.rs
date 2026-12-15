@@ -108,7 +108,7 @@ pub async fn create(
             &caller,
             org_id,
             "revision.create",
-            &rendered.revision.to_string(),
+            &rendered.revision,
             catalog,
         )
         .await?;
@@ -135,13 +135,12 @@ pub async fn create(
         "30 minutes",
     )
     .await?;
-    let object = rendered.revision.to_string();
     audit(
         &mut tx,
         &caller,
         org_id,
         "ticket.approve",
-        &object,
+        &rendered.revision,
         json!({}),
     )
     .await?;
@@ -215,16 +214,7 @@ pub async fn revoke(
     }
     let (ticket, code) =
         tickets::open(&mut tx, "revoke", org_id, Some(&hash), None, None, "7 days").await?;
-    let object = hash.to_string();
-    audit(
-        &mut tx,
-        &caller,
-        org_id,
-        "ticket.revoke",
-        &object,
-        json!({}),
-    )
-    .await?;
+    audit(&mut tx, &caller, org_id, "ticket.revoke", &hash, json!({})).await?;
     tx.commit().await?;
     let url = format!("{}/revoke#{ticket}", state.signer_url);
     Ok((

@@ -287,7 +287,7 @@ pub async fn audit(
     caller: &Caller,
     org_id: Uuid,
     action: &str,
-    object: &str,
+    object: &impl std::fmt::Display,
     details: serde_json::Value,
 ) -> Result<(), Error> {
     sqlx::query(
@@ -297,7 +297,7 @@ pub async fn audit(
     .bind(caller.actor())
     .bind(org_id)
     .bind(action)
-    .bind(object)
+    .bind(object.to_string())
     .bind(details)
     .execute(&mut **tx)
     .await?;
@@ -350,10 +350,6 @@ pub(crate) fn stale(version: i64, accepted: i64) -> Error {
     ))
 }
 
-async fn healthz() -> StatusCode {
-    StatusCode::OK
-}
-
 async fn ready(State(state): State<Arc<AppState>>) -> Result<StatusCode, Error> {
     sqlx::query("select 1").execute(&state.pool).await?;
     Ok(StatusCode::OK)
@@ -363,7 +359,7 @@ async fn ready(State(state): State<Arc<AppState>>) -> Result<StatusCode, Error> 
 /// certificate until the first ACME order, and the CA reaches the pod only once it is ready.
 fn probe_routes() -> Router<Arc<AppState>> {
     Router::new()
-        .route("/healthz", get(healthz))
+        .route("/healthz", get(|| async { StatusCode::OK }))
         .route("/ready", get(ready))
 }
 
