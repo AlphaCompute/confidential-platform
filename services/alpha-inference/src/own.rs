@@ -394,23 +394,14 @@ mod tests {
     }
 
     async fn complete(front: &Router, model: &str) -> (StatusCode, Value) {
-        let request = Request::builder()
-            .method("POST")
-            .uri("/v1/chat/completions")
-            .header(header::AUTHORIZATION, "Bearer bearer")
-            .body(axum::body::Body::from(
-                json!({ "model": model }).to_string(),
-            ))
-            .unwrap();
-        let response = front.clone().oneshot(request).await.unwrap();
-        let status = response.status();
-        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
-            .await
-            .unwrap();
-        (
-            status,
-            serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+        crate::tests::call(
+            front,
+            "POST",
+            "/v1/chat/completions",
+            "bearer",
+            Some(json!({ "model": model })),
         )
+        .await
     }
 
     #[tokio::test]
@@ -598,16 +589,15 @@ mod tests {
             );
         }
 
-        let coerced = Request::builder()
-            .method("POST")
-            .uri("/v1/chat/completions")
-            .header(header::AUTHORIZATION, format!("Bearer {}", key.key))
-            .body(axum::body::Body::from(
-                json!({ "model": "own", "stream": "true" }).to_string(),
-            ))
-            .unwrap();
-        let response = front.clone().oneshot(coerced).await.unwrap();
-        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let (status, _) = crate::tests::call(
+            &front,
+            "POST",
+            "/v1/chat/completions",
+            &key.key,
+            Some(json!({ "model": "own", "stream": "true" })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
 
         let app = ca.leaf_of(org.into(), &alpha_core::compose_hash("tenant"));
         let app_id = alpha_client::tls::uri_sans(&app.0.cert[0])
@@ -622,22 +612,7 @@ mod tests {
 
         let usage = |bearer: String| {
             let front = front.clone();
-            async move {
-                let request = Request::builder()
-                    .uri("/v1/usage")
-                    .header(header::AUTHORIZATION, format!("Bearer {bearer}"))
-                    .body(axum::body::Body::empty())
-                    .unwrap();
-                let response = front.oneshot(request).await.unwrap();
-                let status = response.status();
-                let body = axum::body::to_bytes(response.into_body(), usize::MAX)
-                    .await
-                    .unwrap();
-                (
-                    status,
-                    serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null),
-                )
-            }
+            async move { crate::tests::call(&front, "GET", "/v1/usage", &bearer, None).await }
         };
         let expected =
             json!([{ "model": "own", "requests": 2, "prompt_tokens": 6, "completion_tokens": 8 }]);
@@ -650,16 +625,10 @@ mod tests {
             let front = front.clone();
             async move {
                 let admin = std::str::from_utf8(crate::test_support::ADMIN_BEARER).unwrap();
-                let request = Request::builder()
-                    .uri(format!("/admin/usage?{query}"))
-                    .header(header::AUTHORIZATION, format!("Bearer {admin}"))
-                    .body(axum::body::Body::empty())
-                    .unwrap();
-                let body = front.oneshot(request).await.unwrap().into_body();
-                serde_json::from_slice::<Value>(
-                    &axum::body::to_bytes(body, usize::MAX).await.unwrap(),
-                )
-                .unwrap()
+                let path = format!("/admin/usage?{query}");
+                crate::tests::call(&front, "GET", &path, admin, None)
+                    .await
+                    .1
             }
         };
         let rows = export(format!(
