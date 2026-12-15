@@ -5,12 +5,12 @@ const assert = require("node:assert/strict");
 const {
   FOREIGN_LEAF,
   NOT_CONFIRMED,
-  SoftwareAuthenticator,
   contextDigest,
   ids,
   iso,
   loadPage,
   mintReceipt,
+  organization,
   revocationApi,
 } = require("./harness.js");
 
@@ -18,19 +18,6 @@ const REVOKED = "Revoked. You can close this tab.";
 const EFFECT =
   "Revoking stops the KMS from giving these launches keys, Secrets or certificates: no copy can start, and a running copy gets none again. It cannot be undone; the same launch can never be approved again.";
 const RECEIPT_TIME = "2026-06-01T00:00:00Z";
-
-// An organization with two passkeys on one laptop; the second answers.
-function organization() {
-  const laptop = new SoftwareAuthenticator();
-  const a = laptop.enroll();
-  const b = laptop.enroll();
-  laptop.prefer = b.id;
-  const credentials = [
-    { credential_id: a.id, key_id: "01920000-0000-7000-8000-00000000000a" },
-    { credential_id: b.id, key_id: "01920000-0000-7000-8000-00000000000b" },
-  ];
-  return { laptop, credentials };
-}
 
 async function revocationPage(apiOptions = {}, pageOptions = {}) {
   const { laptop, credentials } = organization();

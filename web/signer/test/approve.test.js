@@ -15,6 +15,7 @@ const {
   loadPage,
   memoryStorage,
   mintReceipt,
+  organization,
   ids,
   plain,
   sha256,
@@ -38,20 +39,6 @@ function withoutSecrets() {
   const lines = compose.docker_compose_file.split("\n");
   compose.docker_compose_file = lines.filter((l) => !l.includes("ALPHACOMPUTE_SECRETS")).join("\n");
   return jcs(compose);
-}
-
-
-// An organization with two passkeys on one laptop; the second answers.
-function organization() {
-  const laptop = new SoftwareAuthenticator();
-  const a = laptop.enroll();
-  const b = laptop.enroll();
-  laptop.prefer = b.id;
-  const credentials = [
-    { credential_id: a.id, key_id: "01920000-0000-7000-8000-00000000000a" },
-    { credential_id: b.id, key_id: "01920000-0000-7000-8000-00000000000b" },
-  ];
-  return { laptop, credentials };
 }
 
 async function approvalPage(apiOptions = {}, pageOptions = {}, view = undefined) {
