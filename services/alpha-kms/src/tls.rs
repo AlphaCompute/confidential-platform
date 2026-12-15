@@ -6,7 +6,7 @@ use std::sync::Arc;
 use parking_lot::RwLock;
 use std::time::SystemTime;
 
-use alpha_client::tls::{certified as client_certified, provider};
+use alpha_client::tls::{certified, provider};
 use rustls::client::danger::HandshakeSignatureValid;
 use rustls::crypto::CryptoProvider;
 use rustls::pki_types::{CertificateDer, UnixTime};
@@ -17,13 +17,6 @@ use rustls::{DigitallySignedStruct, DistinguishedName, ServerConfig, SignatureSc
 
 use crate::certs;
 use crate::error::ApiError;
-
-fn certified(
-    chain: Vec<CertificateDer<'static>>,
-    pkcs8: &[u8],
-) -> Result<Arc<CertifiedKey>, ApiError> {
-    client_certified(chain, pkcs8).map_err(|e| ApiError::internal(e.to_string()))
-}
 
 #[derive(Debug)]
 pub struct ServerCert(RwLock<Arc<CertifiedKey>>);

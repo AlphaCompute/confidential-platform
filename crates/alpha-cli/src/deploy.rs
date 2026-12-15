@@ -10,8 +10,7 @@ use serde_json::{Map, Value, json};
 use serde_yaml_ng::{Mapping, Value as Yaml};
 use std::time::{Duration, Instant};
 
-use crate::instances::{POLL, shroud_call};
-pub use crate::instances::{Shroud, wait_for_attestation};
+use crate::instances::{POLL, Shroud, shroud_call, wait_for_attestation};
 
 pub mod wrap;
 

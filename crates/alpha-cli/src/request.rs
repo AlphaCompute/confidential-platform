@@ -10,7 +10,7 @@ use reqwest::Method;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::deploy::Shroud;
+use crate::instances::Shroud;
 use crate::{instances, verify};
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);

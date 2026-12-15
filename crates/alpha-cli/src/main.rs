@@ -6,7 +6,8 @@ use std::time::{Duration, SystemTime};
 
 use alpha_attest::PlatformDocument;
 use alpha_cli::call::Route;
-use alpha_cli::deploy::{Shroud, wrap};
+use alpha_cli::deploy::wrap;
+use alpha_cli::instances::Shroud;
 use alpha_cli::keyfile::{self, Algorithm};
 use alpha_cli::request::Call;
 use alpha_cli::{coco, instances, node, sign};

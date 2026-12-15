@@ -250,10 +250,9 @@ impl Endpoint {
         let Some(upstream) = config.tls_upstream.clone() else {
             return Ok(None);
         };
-        let callers_empty = config.tls_callers.is_empty();
         let callers = config.tls_callers.clone().into();
         let configs = Arc::new(Configs {
-            instance: server_config(runtime.clone(), !callers_empty)?,
+            instance: server_config(runtime.clone(), !config.tls_callers.is_empty())?,
             public: config.public.clone().map(|name| (name, Arc::default())),
         });
         Ok(Some(Self {

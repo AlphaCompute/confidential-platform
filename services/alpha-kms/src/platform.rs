@@ -20,12 +20,6 @@ pub struct Verified {
     pub signed: SignedDocument,
 }
 
-/// Signatures, `issued_at` not in the future, and a well-formed document.
-pub fn verify(signed: SignedDocument, node: &Node) -> Result<Verified, String> {
-    let document = node.verify_platform(&signed)?;
-    Ok(Verified { document, signed })
-}
-
 /// The stored row, re-verified: a swapped row must not become the reference values. A row stored
 /// before signatures were a list has none; the URL then supplies the document, and `apply` still
 /// holds it to the stored version.
@@ -41,9 +35,10 @@ pub async fn load_stored(node: &Node) -> Result<Option<Verified>, ApiError> {
         signatures: serde_json::from_value(signatures)
             .map_err(|e| ApiError::internal(format!("stored platform document: {e}")))?,
     };
-    verify(signed, node)
-        .map(Some)
-        .map_err(|e| ApiError::internal(format!("stored platform document: {e}")))
+    let document = node
+        .verify_platform(&signed)
+        .map_err(|e| ApiError::internal(format!("stored platform document: {e}")))?;
+    Ok(Some(Verified { document, signed }))
 }
 
 /// Applies a verified document: the row moves only to a higher version (with a
@@ -102,12 +97,11 @@ pub async fn reload(node: &Node) -> Result<(), ApiError> {
         .fetch_platform()
         .await
         .map_err(|e| ApiError::internal(format!("platform document: {e}")))?;
-    let verified = Verified { document, signed };
     if !node.has_database() {
-        node.remember_platform(verified.document);
+        node.remember_platform(document);
         return Ok(());
     }
-    apply(node, verified).await
+    apply(node, Verified { document, signed }).await
 }
 
 /// Start: the stored row, then the URL; afterwards one tick every five minutes. A Kata node runs

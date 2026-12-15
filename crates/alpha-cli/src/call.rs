@@ -114,11 +114,10 @@ pub async fn run(
             (Method::POST, format!("/v1/keys/{id}/revoke"), json!(signed))
         }
     };
-    let reply = client
+    client
         .request(method, &path, Some(&body))
         .await
-        .map_err(api)?;
-    Ok(reply)
+        .map_err(api)
 }
 
 /// The organization's root key, which signs its own registration because the roster does not

@@ -427,19 +427,17 @@ fn join_client(
     kms_ca_pem: &str,
     revisions: &[alpha_attest::KmsRevision],
 ) -> Result<Client, ApiError> {
-    let internal = |e: alpha_client::Error| ApiError::internal(e.to_string());
-    let ca = alpha_client::tls::cert_from_pem(kms_ca_pem).map_err(internal)?;
+    let ca = alpha_client::tls::cert_from_pem(kms_ca_pem)?;
     let pin = Pin::CaAndRevisions(ca, revisions.iter().map(|r| r.compose_hash).collect());
     let cert = certs::self_signed(&certs::key_pair(node.runtime_pkcs8())?, node.now())?;
     let identity = Identity {
         chain: vec![cert],
         pkcs8: node.runtime_pkcs8().to_vec(),
     };
-    Client::configured(
+    Ok(Client::configured(
         vec![endpoint.to_owned()],
         pin,
         Some(identity),
         alpha_client::system_time_provider(),
-    )
-    .map_err(internal)
+    )?)
 }
