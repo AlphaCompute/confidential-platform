@@ -91,7 +91,7 @@ signature to `signatures[]`. The day-0 document, version 1, is the only one sign
 `--previous`. The artifact `{document, signatures: [{key, algorithm, signature}]}` is
 published at the URL the nodes read as `ALPHACOMPUTE_PLATFORM_DOCUMENT_URL` once
 `alpha sign --check` accepts it, that is once the threshold of keys of the set has signed; a
-signature by a key outside the set, a broken one or two by one key refuse the whole artifact. The document must also carry a
+signature by a key outside the set is skipped, and a broken one or two by one key of the set refuse the whole artifact. The document must also carry a
 `reference_values` entry for the dstack guest image and CVM shape the nodes will run on. On
 day 0 `kms_ca_pem` is still empty; it is filled in after bootstrap (below).
 
