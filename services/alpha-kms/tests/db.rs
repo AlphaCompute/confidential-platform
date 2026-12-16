@@ -28,6 +28,7 @@ use ed25519_dalek::pkcs8::EncodePublicKey;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use sqlx::{Connection, PgConnection};
 use uuid::Uuid;
 
 #[tokio::test]
@@ -892,13 +893,47 @@ async fn concurrent_identical_registrations_all_return_the_revision() {
     };
     let admin = h.register_key(&h.root, 79).await;
     let (body, expected) = canonical_revision(&h, &admin);
-    let replies = tokio::join!(
+    let app_id = expected["app_id"].as_str().unwrap().to_owned();
+    let mut holder = PgConnection::connect_with(&h.pool.connect_options())
+        .await
+        .unwrap();
+    sqlx::query("begin").execute(&mut holder).await.unwrap();
+    sqlx::query("select pg_advisory_xact_lock(hashtext($1))")
+        .bind(&app_id)
+        .execute(&mut holder)
+        .await
+        .unwrap();
+    let release = async {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+        loop {
+            let waiting: i64 = sqlx::query_scalar(
+                "select count(*) from pg_locks
+                 where locktype = 'advisory' and not granted
+                   and ((classid::bigint << 32) | objid::bigint) = hashtext($1)::bigint",
+            )
+            .bind(&app_id)
+            .fetch_one(&mut holder)
+            .await
+            .unwrap();
+            if waiting == 4 {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "{waiting} of 4 registrations reached the app lock"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        sqlx::query("commit").execute(&mut holder).await.unwrap();
+    };
+    let ((), first, second, third, fourth) = tokio::join!(
+        release,
         h.post("/v1/revisions", body.clone()),
         h.post("/v1/revisions", body.clone()),
         h.post("/v1/revisions", body.clone()),
         h.post("/v1/revisions", body),
     );
-    for (status, reply) in [replies.0, replies.1, replies.2, replies.3] {
+    for (status, reply) in [first, second, third, fourth] {
         assert_eq!(status, StatusCode::OK, "{reply}");
         assert_eq!(reply["compose_hash"], expected["compose_hash"]);
     }
