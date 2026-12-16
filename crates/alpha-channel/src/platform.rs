@@ -122,17 +122,45 @@ pub fn sign(document: Value, key: &SigningKey) -> Result<SignedDocument, Error> 
 }
 
 impl SignedDocument {
+    /// The 32 bytes every release signature is over.
+    ///
+    /// # Errors
+    /// The document does not canonicalize.
+    pub fn digest(&self) -> Result<[u8; 32], Error> {
+        signing_digest(context::PLATFORM, &self.document).map_err(canonicalize)
+    }
+
     /// One more signature over the same document; a key signs once.
     pub fn add_signature(&mut self, key: &SigningKey) -> Result<(), Error> {
-        let public = BASE64_URL_SAFE_NO_PAD.encode(key.verifying_key().as_bytes());
+        let signature = key.sign(&self.digest()?);
+        self.push(&key.verifying_key(), &signature)
+    }
+
+    /// A signature made elsewhere, by whichever key of `keys` it verifies under; a key signs once.
+    ///
+    /// # Errors
+    /// The signature is malformed, verifies under no key of `keys`, or its key already signed.
+    pub fn attach_signature(&mut self, keys: &ReleaseKeys, signature: &[u8]) -> Result<(), Error> {
+        let digest = self.digest()?;
+        let signature = Signature::from_slice(signature)
+            .map_err(|_| refuse("signature is not 64 bytes of Ed25519"))?;
+        let key = keys
+            .keys
+            .iter()
+            .find(|k| k.verify_strict(&digest, &signature).is_ok())
+            .ok_or_else(|| refuse("signature verifies under no release key"))?;
+        self.push(key, &signature)
+    }
+
+    fn push(&mut self, key: &VerifyingKey, signature: &Signature) -> Result<(), Error> {
+        let public = BASE64_URL_SAFE_NO_PAD.encode(key.as_bytes());
         if self.signatures.iter().any(|s| s.key == public) {
             return Err(refuse("this key has already signed it"));
         }
-        let digest = signing_digest(context::PLATFORM, &self.document).map_err(canonicalize)?;
         self.signatures.push(ReleaseSignature {
             key: public,
             algorithm: "ed25519".into(),
-            signature: BASE64_URL_SAFE_NO_PAD.encode(key.sign(&digest).to_bytes()),
+            signature: BASE64_URL_SAFE_NO_PAD.encode(signature.to_bytes()),
         });
         Ok(())
     }
@@ -154,7 +182,7 @@ pub fn count_signatures(signed: &SignedDocument, keys: &ReleaseKeys) -> Result<u
     if signed.signatures.len() > MAX_SIGNATURES {
         return Err(refuse("too many signatures"));
     }
-    let digest = signing_digest(context::PLATFORM, &signed.document).map_err(canonicalize)?;
+    let digest = signed.digest()?;
     let mut seen: Vec<&VerifyingKey> = Vec::new();
     for s in &signed.signatures {
         let Some(key) = BASE64_URL_SAFE_NO_PAD
