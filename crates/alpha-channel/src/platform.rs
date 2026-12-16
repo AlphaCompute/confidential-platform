@@ -75,6 +75,10 @@ impl ReleaseKeys {
         Ok(Self { keys, threshold })
     }
 
+    /// The same keys under another threshold.
+    ///
+    /// # Errors
+    /// `new`'s.
     pub fn with_threshold(&self, threshold: usize) -> Result<Self, Error> {
         Self::new(self.keys.clone(), threshold)
     }

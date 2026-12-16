@@ -237,7 +237,7 @@ pub fn ca_spki_sha256(kms_ca_pem: &str) -> Result<Option<String>, String> {
 
 #[cfg(test)]
 pub(crate) fn now() -> SystemTime {
-    SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1790812800)
+    SystemTime::UNIX_EPOCH + std::time::Duration::from_hours(497_448)
 }
 
 #[cfg(test)]
@@ -481,7 +481,7 @@ mod tests {
             &[],
         )
         .unwrap();
-        let later = now() + std::time::Duration::from_secs(181 * 86_400);
+        let later = now() + std::time::Duration::from_hours(181 * 24);
         assert!(check(&old, &keys, later).unwrap_err().contains("too old"));
         diff(Some(&old), &document(2, "", hash), &keys, later).unwrap();
     }
