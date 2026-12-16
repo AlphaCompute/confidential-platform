@@ -76,8 +76,9 @@ pub fn artifact(input: Value) -> Result<SignedDocument, String> {
 }
 
 /// What a signature would change, one line per changed value: `- /path: old` and `+ /path: new`
-/// against the published `previous` artifact, which must verify and carry a lower version; every
-/// value is new without one.
+/// against the published `previous` artifact, which must verify and carry the version one below the
+/// document's. Without one the document must be the genesis document, version 1, and every value
+/// is new.
 pub fn diff(
     previous: Option<&SignedDocument>,
     document: &Value,
@@ -85,20 +86,21 @@ pub fn diff(
     now: SystemTime,
 ) -> Result<String, String> {
     let empty = Value::Object(Default::default());
+    let version = document.get("version").and_then(Value::as_u64);
     let old = match previous {
         Some(previous) => {
             let old =
                 platform::verify(previous, keys, now).map_err(|e| format!("previous: {e}"))?;
-            let version = document.get("version").and_then(Value::as_u64);
-            if version.is_none_or(|v| v <= old.version) {
+            if version != old.version.checked_add(1) {
                 return Err(format!(
-                    "document: version must be above the previous {}",
+                    "document: version must be the previous {} plus one",
                     old.version
                 ));
             }
             &previous.document
         }
-        None => &empty,
+        None if version == Some(1) => &empty,
+        None => return Err("document: only version 1 can be signed without --previous".into()),
     };
     let mut lines = Vec::new();
     changes("", Some(old), Some(document), &mut lines);
@@ -346,15 +348,20 @@ mod tests {
             "- /version: 1\n+ /version: 2\n+ /policy/tolerated_advisories/0: \"INTEL-SA-00837\""
         );
         let err = diff(Some(&published), &v1, &keys, SystemTime::now()).unwrap_err();
-        assert!(err.contains("above the previous 1"), "{err}");
+        assert!(err.contains("the previous 1 plus one"), "{err}");
+        let mut skip = v2.clone();
+        skip["version"] = json!(3);
+        assert!(diff(Some(&published), &skip, &keys, SystemTime::now()).is_err());
         assert!(
             diff(None, &v1, &keys, SystemTime::now())
                 .unwrap()
                 .contains("+ /version: 1")
         );
+        let err = diff(None, &v2, &keys, SystemTime::now()).unwrap_err();
+        assert!(err.contains("without --previous"), "{err}");
 
         let mut v3 = v1;
-        v3["version"] = json!(3);
+        v3["version"] = json!(2);
         v3["hidden\n+ /x"] = json!(null);
         v3["policy"]["note"] = json!("\u{9b}2J\u{202e}");
         let shown = diff(Some(&published), &v3, &keys, SystemTime::now()).unwrap();
