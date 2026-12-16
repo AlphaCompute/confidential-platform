@@ -42,7 +42,7 @@ jobs:
             fail=1
           fi
 
-          added=$(git diff --numstat "$BASE_SHA...$HEAD_SHA" -- ':!Cargo.lock' ':(exclude,glob)**/.sqlx/**' ':(exclude,glob)**/testdata/**' \
+          added=$(git diff --numstat "$BASE_SHA...$HEAD_SHA" -- ':(exclude,glob)**/Cargo.lock' ':(exclude,glob)**/.sqlx/**' ':(exclude,glob)**/testdata/**' \
             | awk '$1 != "-" { n += $1 } END { print n + 0 }')
           if [ "$added" -gt 1000 ]; then
             echo "::error::$added added lines; split the change into pull requests of at most 1000."
