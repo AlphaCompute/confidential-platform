@@ -1105,8 +1105,13 @@ async fn attest_release_revoke_and_tamper() {
     assert_eq!(status, StatusCode::OK, "{downgraded}");
     assert_eq!(downgraded["reason"], "compromised");
     let audited = h.audit("key.revoke").await;
-    assert!(
-        audited.iter().any(|(_, _, d)| d["reason"] == "compromised"),
+    let reasons: Vec<_> = audited
+        .iter()
+        .map(|(_, _, d)| d["reason"].clone())
+        .collect();
+    assert_eq!(
+        reasons,
+        [json!("retired"), json!("compromised")],
         "{audited:?}"
     );
     let (status, reply) = send(instance.get(&secret_url)).await;
