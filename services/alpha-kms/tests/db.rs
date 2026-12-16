@@ -886,6 +886,25 @@ async fn a_receipt_hashes_the_body_as_received() {
 }
 
 #[tokio::test]
+async fn concurrent_identical_registrations_all_return_the_revision() {
+    let Some(h) = harness().await else {
+        return;
+    };
+    let admin = h.register_key(&h.root, 79).await;
+    let (body, expected) = canonical_revision(&h, &admin);
+    let replies = tokio::join!(
+        h.post("/v1/revisions", body.clone()),
+        h.post("/v1/revisions", body.clone()),
+        h.post("/v1/revisions", body.clone()),
+        h.post("/v1/revisions", body),
+    );
+    for (status, reply) in [replies.0, replies.1, replies.2, replies.3] {
+        assert_eq!(status, StatusCode::OK, "{reply}");
+        assert_eq!(reply["compose_hash"], expected["compose_hash"]);
+    }
+}
+
+#[tokio::test]
 async fn a_renewed_leaf_leaves_receipts_verifiable() {
     let Some(h) = harness().await else {
         return;

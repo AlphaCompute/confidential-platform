@@ -286,6 +286,7 @@ pub async fn register_revision(
             revision_payload(&body.payload, doc.as_deref())?;
         let org_id = chain.key.org_id;
         let mut tx = node.begin().await?;
+        lock(&mut tx, app_id.to_string()).await?;
         if let Some(existing) = load_revision(&mut *tx, compose_hash).await? {
             if existing.org_id != org_id {
                 return Err(ApiError::not_found("no such revision"));
@@ -297,7 +298,6 @@ pub async fn register_revision(
                 existing.created_at,
             ));
         }
-        lock(&mut tx, app_id.to_string()).await?;
         let other_org = sqlx::query_scalar!(
             "select exists(select 1 from revisions where app_id = $1 and org_id <> $2)",
             Uuid::from(app_id),
