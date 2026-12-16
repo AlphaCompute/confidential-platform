@@ -204,14 +204,14 @@ pub fn verify(
     Ok(view)
 }
 
-pub const MAX_AGE_SECONDS: i64 = 180 * 24 * 60 * 60;
+const MAX_AGE_SECONDS: i64 = 180 * 24 * 60 * 60;
 
 /// A fresh install or browser has no version floor, so the CLI and the page refuse an old
 /// document, which could carry a weak TCB policy. `verify` does not call this: the KMS and the
 /// runtime take their clock from the host.
 ///
 /// # Errors
-/// `issued_at` is not RFC 3339, or is more than [`MAX_AGE_SECONDS`] before `now`.
+/// `issued_at` is not RFC 3339, or is more than 180 days before `now`.
 pub fn refuse_stale(issued_at: &str, now: SystemTime) -> Result<(), Error> {
     let issued_at =
         DateTime::parse_from_rfc3339(issued_at).map_err(|e| refuse(&format!("issued_at: {e}")))?;
