@@ -374,6 +374,7 @@ pub async fn revoke_revision(
         let at = within_window(p.issued_at, node.now_utc())?;
         let chain = authorize(&node, &keys, context::CONTROL, &body, at).await?;
         let mut tx = node.begin().await?;
+        lock(&mut tx, format!("revision:{}", p.compose_hash)).await?;
         let revision = load_revision(&mut *tx, p.compose_hash)
             .await?
             .filter(|r| r.org_id == chain.key.org_id)
@@ -847,6 +848,7 @@ pub async fn revoke_key(
         let at = within_window(p.issued_at, node.now_utc())?;
         let chain = authorize(&node, &keys, context::CONTROL, &body, at).await?;
         let mut tx = node.begin().await?;
+        lock(&mut tx, format!("key:{}", p.key_id)).await?;
         let target = keys::load_key(&mut *tx, p.key_id.into())
             .await?
             .filter(|k| k.org_id == chain.key.org_id)

@@ -613,3 +613,41 @@ async fn a_passkey_body_without_its_assertion_fields_is_malformed() {
     refused(h.post("/v1/keys", claim).await, "malformed");
     assert_eq!(denied(&h, "key.register").await, "malformed");
 }
+
+#[tokio::test]
+async fn concurrent_key_revocations_keep_the_first() {
+    let Some(h) = harness().await else {
+        return;
+    };
+    for seed in 20..28 {
+        let (id, _) = h.register_key(&h.root, seed).await;
+        let h = &h;
+        let revoke = |reason: &str| {
+            let payload = json!({ "key_id": id, "reason": reason, "issued_at": rfc3339(h.now()) });
+            let body = h.signed(context::CONTROL, payload, &h.root);
+            let path = format!("/v1/keys/{id}/revoke");
+            async move { h.post(&path, body).await }
+        };
+        let ((s1, r1), (s2, r2)) = tokio::join!(revoke("compromised"), revoke("retired"));
+        assert_eq!((s1, s2), (StatusCode::OK, StatusCode::OK), "{r1} {r2}");
+        let stored: String =
+            sqlx::query_scalar("select revocation_reason::text from principal_keys where id = $1")
+                .bind(id.to_string().parse::<Uuid>().unwrap())
+                .fetch_one(&h.pool)
+                .await
+                .unwrap();
+        assert_eq!(
+            (&r1["reason"], &r2["reason"]),
+            (&json!(stored), &json!(stored))
+        );
+        assert_eq!(r1["revoked_at"], r2["revoked_at"]);
+        let audits: i64 = sqlx::query_scalar(
+            "select count(*) from audit_log where action = 'key.revoke' and object = $1",
+        )
+        .bind(format!("key:{id}"))
+        .fetch_one(&h.pool)
+        .await
+        .unwrap();
+        assert_eq!(audits, 1);
+    }
+}
