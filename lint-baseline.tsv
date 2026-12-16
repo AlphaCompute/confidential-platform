@@ -4,7 +4,7 @@ biome	suspicious/noAssignInExpressions	4
 biome	suspicious/noRedundantUseStrict	7
 clippy	allow_attributes	1
 clippy	allow_attributes_without_reason	50
-clippy	as_conversions	38
+clippy	as_conversions	37
 clippy	assigning_clones	1
 clippy	borrow_as_ptr	4
 clippy	case_sensitive_file_extension_comparisons	1
