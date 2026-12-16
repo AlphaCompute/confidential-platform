@@ -383,7 +383,7 @@ pub async fn revoke_revision(
             Some(t) => t,
             None => {
                 let t = sqlx::query_scalar!(
-                    "update revisions set revoked_at = now() where compose_hash = $1 returning revoked_at",
+                    "update revisions set revoked_at = clock_timestamp() where compose_hash = $1 returning revoked_at",
                     p.compose_hash.as_bytes().as_slice()
                 )
                 .fetch_one(&mut *tx)
@@ -868,7 +868,7 @@ pub async fn revoke_key(
             }
             _ => {
                 let t = sqlx::query_scalar!(
-                    "update principal_keys set revoked_at = now(), revocation_reason = $2::principal_key_revocation
+                    "update principal_keys set revoked_at = clock_timestamp(), revocation_reason = $2::principal_key_revocation
                      where id = $1 returning revoked_at",
                     target.id,
                     p.reason as _,

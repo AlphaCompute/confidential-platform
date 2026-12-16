@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "update principal_keys set revoked_at = now(), revocation_reason = $2::principal_key_revocation\n                     where id = $1 returning revoked_at",
+  "query": "update principal_keys set revoked_at = clock_timestamp(), revocation_reason = $2::principal_key_revocation\n                     where id = $1 returning revoked_at",
   "describe": {
     "columns": [
       {
@@ -35,5 +35,5 @@
       true
     ]
   },
-  "hash": "6cc0b61f27ba48be4168252fed1d5782011408a773935087c95e916e20011f9d"
+  "hash": "c0a23d5015edab560191011887b305f47766a52e718bccdb8573b81acac5710b"
 }

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "update revisions set revoked_at = now() where compose_hash = $1 returning revoked_at",
+  "query": "update revisions set revoked_at = clock_timestamp() where compose_hash = $1 returning revoked_at",
   "describe": {
     "columns": [
       {
@@ -24,5 +24,5 @@
       true
     ]
   },
-  "hash": "a62c4e921ab41ec10e19d979332b50178b1b37bf0f8154bcc7e2e46eca54d8af"
+  "hash": "634fd6a1bbf1ecc86f4fbed3766eedbbb19d62f64e80b69296eff94f8717fae0"
 }
