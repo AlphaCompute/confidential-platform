@@ -10,7 +10,9 @@ Then the set becomes {A, B, C} with threshold 2, and the first holder keeps key 
 1. Builds that carry the 1-of-1 set {A} skip a signature by a key outside the set. They count
    A's signature only.
 2. A document signed by A and B carries two signatures. It verifies under the old {A} build
-   with one signature and under the new {A, B, C} build with two. Publish this document first.
+   with one signature and under the new {A, B, C} build with two. B signs with the new `alpha`
+   build, because the old {A} build refuses a signing key outside its set. Build the new `alpha`
+   before this step. Publish this document first.
 3. New builds of `alpha-kms`, `alpha` and the signer page carry {A, B, C} with threshold 2.
    They refuse a document that carries only A's signature. Upgrade the KMS only after the
    A and B document is published, so that the new KMS never runs without a platform document.
