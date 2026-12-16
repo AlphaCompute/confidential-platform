@@ -361,7 +361,7 @@ fn boot_events(ccel: &[u8]) -> Result<Vec<EventLogEntry>, Error> {
         }
         let event_type = u32_at(&mut input)?;
         let count = u32_at(&mut input)?;
-        let mut digests = Vec::with_capacity(count as usize);
+        let mut digests = Vec::new();
         for _ in 0..count {
             let (alg, rest) = input
                 .split_first_chunk::<2>()
@@ -422,6 +422,21 @@ fn runtime_events(text: &str) -> Result<Vec<EventLogEntry>, Error> {
         .collect()
 }
 
+#[cfg(fuzzing)]
+pub mod fuzz {
+    pub fn boot_events(ccel: &[u8]) {
+        let _ = super::boot_events(ccel);
+    }
+
+    pub fn runtime_events(text: &str) {
+        let _ = super::runtime_events(text);
+    }
+
+    pub fn http_body(response: &[u8]) {
+        let _ = super::http_body(response);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -470,6 +485,15 @@ mod tests {
 
         assert!(boot_events(&log[..log.len() - 3]).is_err());
         assert!(boot_events(&tcg2(&[Event(1, 1, 0x0099, [0; 48], b"")])).is_err());
+    }
+
+    #[test]
+    fn boot_events_refuse_a_digest_count_the_input_cannot_hold() {
+        let mut log = tcg2(&[]);
+        log.extend_from_slice(&1u32.to_le_bytes());
+        log.extend_from_slice(&1u32.to_le_bytes());
+        log.extend_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
+        assert!(boot_events(&log).is_err());
     }
 
     #[test]

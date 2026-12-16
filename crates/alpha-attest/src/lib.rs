@@ -31,6 +31,16 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use sha2::{Digest, Sha256};
 
 pub use event_log::{EventLogEntry, compose_hash as event_log_compose_hash};
+#[cfg(fuzzing)]
+pub mod fuzz {
+    pub use crate::gpu::fuzz::{opaque, rim, spdm, tcb_info};
+
+    pub fn event_log(log: &[crate::EventLogEntry]) {
+        let _ = crate::event_log::replay(log);
+        let _ = crate::event_log::compose_hash(log);
+    }
+}
+
 pub use gpu::{
     GpuEvidence, GpuReference, KataGpus, OcspQuery, appraise_gpus, appraise_kata_gpus, bind_gpus,
     device_ocsp_queries, gpu_nonce, gpu_reference,

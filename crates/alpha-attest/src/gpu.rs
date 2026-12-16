@@ -25,6 +25,29 @@ use crate::{AppraisalError, KataReference, Measurement, base64url};
 mod ocsp;
 mod rim;
 
+#[cfg(fuzzing)]
+pub mod fuzz {
+    use super::{Opaque, parse_spdm, tcb_info as parse_tcb_info};
+
+    pub use super::rim::fuzz as rim;
+
+    pub fn spdm(evidence: &[u8]) {
+        if let Ok(spdm) = parse_spdm(evidence) {
+            let _ = Opaque::parse(spdm.opaque, false);
+        }
+    }
+
+    pub fn opaque(data: &[u8]) {
+        for hopper in [false, true] {
+            let _ = Opaque::parse(data, hopper);
+        }
+    }
+
+    pub fn tcb_info(value: &[u8]) {
+        let _ = parse_tcb_info(value);
+    }
+}
+
 pub use ocsp::OcspQuery;
 pub use rim::gpu_reference;
 
