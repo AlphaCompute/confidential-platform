@@ -1599,6 +1599,26 @@ async fn platform_document_is_monotone_and_audited_on_change() {
 }
 
 #[tokio::test]
+async fn a_different_document_at_the_stored_version_is_refused_and_audited() {
+    let Some(h) = harness().await else { return };
+    let mut doc = platform_document(KEYED);
+    doc["note"] = json!("changed after signing the first");
+    h.release.set(doc);
+    assert!(platform::reload(&h.node).await.is_err());
+    let rows = h.audit("platform.reload").await;
+    assert_eq!((rows.len(), rows[1].1.as_str()), (2, "denied"));
+    let stored: Value = sqlx::query_scalar("select document from platform_document")
+        .fetch_one(&h.pool)
+        .await
+        .unwrap();
+    assert!(stored.get("note").is_none());
+
+    h.release.set(platform_document(KEYED));
+    platform::reload(&h.node).await.unwrap();
+    assert_eq!(h.audit("platform.reload").await.len(), 2);
+}
+
+#[tokio::test]
 async fn nonce_route_malformed_body_and_unknown_route() {
     let Some(h) = harness().await else {
         return;

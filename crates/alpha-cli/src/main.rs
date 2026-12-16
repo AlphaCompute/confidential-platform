@@ -117,8 +117,22 @@ enum Command {
     },
     /// Add one release signature to a platform document or its artifact, or check an artifact.
     Sign {
-        #[arg(long, conflicts_with = "check", required_unless_present = "check")]
+        #[arg(
+            long,
+            conflicts_with_all = ["check", "digest", "attach"],
+            required_unless_present_any = ["check", "digest", "attach"]
+        )]
         release_key: Option<PathBuf>,
+        /// Print the hex of the 32 bytes a release key must sign, after the same checks as
+        /// signing; the key signs them outside `alpha`, then `--attach` adds the signature.
+        #[arg(long, conflicts_with_all = ["check", "attach"])]
+        digest: bool,
+        /// With `--digest`, also write the 32 bytes raw to this file.
+        #[arg(long, requires = "digest")]
+        digest_out: Option<PathBuf>,
+        /// A raw 64-byte Ed25519 signature over the digest, by a key of the compiled-in set.
+        #[arg(long, conflicts_with = "check")]
+        attach: Option<PathBuf>,
         /// Verify with the compiled-in key set and print version, CA SPKI hash and Revisions.
         #[arg(long)]
         check: bool,
@@ -465,6 +479,7 @@ async fn platform_document(config: &Config, now: SystemTime) -> Result<PlatformD
     )?;
     let (signed, doc) =
         alpha_client::platform::fetch_verified(url, &alpha_cli::release_keys()?, || now).await?;
+    alpha_channel::platform::refuse_stale(&doc.issued_at, now).map_err(|e| e.to_string())?;
     let state = alpha_cli::platform::state_file()?;
     alpha_cli::platform::remember(&state, url, &signed.document, doc.version)?;
     Ok(doc)
@@ -545,6 +560,9 @@ async fn run(cli: Cli) -> Result<Value, Exit> {
         }
         Command::Sign {
             release_key,
+            digest,
+            digest_out,
+            attach,
             check,
             previous,
             compose,
@@ -571,6 +589,23 @@ async fn run(cli: Cli) -> Result<Value, Exit> {
             let artifact = sign::artifact(document)?;
             let changes = sign::diff(previous.as_ref(), &artifact.document, &keys, now)?;
             eprintln!("changes against the previous version:\n{changes}");
+            if digest {
+                sign::validate(&artifact, &compose, &init_data)?;
+                alpha_channel::platform::count_signatures(&artifact, &keys)
+                    .map_err(|e| e.to_string())?;
+                let digest = artifact.digest().map_err(|e| e.to_string())?;
+                if let Some(path) = digest_out {
+                    fs::write(&path, digest)
+                        .map_err(|e| Exit::Usage(format!("{}: {e}", path.display())))?;
+                }
+                return Ok(json!({ "digest": hex::encode(digest) }));
+            }
+            if let Some(path) = attach {
+                let signature = read_file(&path)?;
+                return Ok(json!(sign::attach(
+                    artifact, &signature, &keys, &compose, &init_data
+                )?));
+            }
             let key = read_ed25519(&need(release_key, "release-key")?)?;
             Ok(json!(sign::sign(
                 artifact, &key, &keys, &compose, &init_data

@@ -59,8 +59,10 @@ Every build that verifies a platform document (`alpha-kms`, `alpha`, the signer 
 compiles in one release key set from `crates/alpha-channel/release-keys/`: `prod.pub` by default,
 `dev.pub` with the dev feature (`dev-root` for `alpha-kms`, `dev` for `alpha`, `FEATURES=dev`
 for the page). Each file holds one hex public key per line, and the threshold of signatures a
-document needs is compiled in beside it: 2 for production (three signers, one outside the
-company), 1 for dev. A production build holds no dev key and a dev build no production key, so
+document needs is compiled in beside it: 1 for production, 1 for dev. Production starts as a
+declared 1-of-1 with one holder. Once three independent holders exist, the set becomes {A, B, C}
+with threshold 2 and A stays; new builds then refuse a document that only A signed
+([the transition](signer-keys.md)). A production build holds no dev key and a dev build no production key, so
 neither accepts the other's documents. Until the offline key ceremony commits the production keys,
 `prod.pub` is a placeholder and every production build of those three fails at compile time,
 the `alpha-kms` job of a release included; the dev images, the dev `alpha`
@@ -84,11 +86,12 @@ One release signer adds `{ "compose_hash": "<from manifest.json>", "build": "kms
 `version`. Each signer in turn runs `alpha sign --release-key own.key --previous
 published.json …` on the document (the first) or on the artifact the last signer produced:
 it prints on stderr every value that changes against the published artifact, refuses a version
-that is not above it, and only then asks for the passphrase and appends one signature to
-`signatures[]`. The artifact `{document, signatures: [{key, algorithm, signature}]}` is
+other than the published one plus one, and only then asks for the passphrase and appends one
+signature to `signatures[]`. The day-0 document, version 1, is the only one signed without
+`--previous`. The artifact `{document, signatures: [{key, algorithm, signature}]}` is
 published at the URL the nodes read as `ALPHACOMPUTE_PLATFORM_DOCUMENT_URL` once
 `alpha sign --check` accepts it, that is once the threshold of keys of the set has signed; a
-signature by a key outside the set, a broken one or two by one key refuse the whole artifact. The document must also carry a
+signature by a key outside the set is skipped, and a broken one or two by one key of the set refuse the whole artifact. The document must also carry a
 `reference_values` entry for the dstack guest image and CVM shape the nodes will run on. On
 day 0 `kms_ca_pem` is still empty; it is filled in after bootstrap (below).
 
@@ -144,7 +147,8 @@ the platform-document URL are served; the signed document lists the Revision.
    the CLI does not get it (connection lost, CLI killed), do not retry — the retry is refused
    as `already_exists` and nothing can unseal the row it wrote. Drop the database, recreate it
    (step 1) and bootstrap again; nothing else has been written yet.
-4. **Re-sign the document** with `kms_ca_pem` filled in; both nodes pick it up on their
+4. **Re-sign the document** as version 2 with `kms_ca_pem` filled in, `--previous` the artifact
+   published on day 0; both nodes pick it up on their
    five-minute timer. From now on `alpha sign --check` prints the two values a tenant pins.
 5. **The organization registers its root key** against the `org_id` the console shows, by
    posting `{payload, signature}` to `POST /v1/keys`: the payload is

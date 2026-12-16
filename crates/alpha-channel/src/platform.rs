@@ -60,7 +60,7 @@ pub struct ReleaseKeys {
 impl ReleaseKeys {
     pub fn new(keys: Vec<VerifyingKey>, threshold: usize) -> Result<Self, Error> {
         let malformed = |m: String| Err(Error::Malformed(format!("release key set: {m}")));
-        if threshold == 0 || threshold > keys.len() {
+        if threshold == 0 || threshold > keys.len().min(MAX_SIGNATURES) {
             return malformed(format!("threshold {threshold} of {} keys", keys.len()));
         }
         if keys.iter().any(VerifyingKey::is_weak) {
@@ -73,6 +73,14 @@ impl ReleaseKeys {
             return malformed("a key listed twice".into());
         }
         Ok(Self { keys, threshold })
+    }
+
+    /// The same keys under another threshold.
+    ///
+    /// # Errors
+    /// `new`'s.
+    pub fn with_threshold(&self, threshold: usize) -> Result<Self, Error> {
+        Self::new(self.keys.clone(), threshold)
     }
 }
 
@@ -87,11 +95,11 @@ impl From<VerifyingKey> for ReleaseKeys {
 }
 
 // A build holds one set only, so a production verifier cannot accept a dev-signed document.
-// build.rs holds the production threshold too, to refuse a set that could never meet it.
+// ponytail: prod is 1-of-1, one person signs alone; upgrade to {A,B,C} at 2, publishing the A+B document before the KMS upgrade; build.rs mirrors it.
 #[cfg(feature = "dev")]
 const RELEASE_KEYS: (&str, usize) = (include_str!("../release-keys/dev.pub"), 1);
 #[cfg(not(feature = "dev"))]
-const RELEASE_KEYS: (&str, usize) = (include_str!("../release-keys/prod.pub"), 2);
+const RELEASE_KEYS: (&str, usize) = (include_str!("../release-keys/prod.pub"), 1);
 
 /// The release key set compiled into this build, one hex public key per line, which `alpha-kms`,
 /// `alpha` and the page share; replaced at the ceremony, never in CI.
@@ -110,6 +118,8 @@ pub fn release_keys() -> Result<ReleaseKeys, Error> {
     ReleaseKeys::new(keys, threshold)
 }
 
+const MAX_SIGNATURES: usize = 16;
+
 pub fn sign(document: Value, key: &SigningKey) -> Result<SignedDocument, Error> {
     let mut signed = SignedDocument {
         document,
@@ -120,17 +130,45 @@ pub fn sign(document: Value, key: &SigningKey) -> Result<SignedDocument, Error> 
 }
 
 impl SignedDocument {
+    /// The 32 bytes every release signature is over.
+    ///
+    /// # Errors
+    /// The document does not canonicalize.
+    pub fn digest(&self) -> Result<[u8; 32], Error> {
+        signing_digest(context::PLATFORM, &self.document).map_err(canonicalize)
+    }
+
     /// One more signature over the same document; a key signs once.
     pub fn add_signature(&mut self, key: &SigningKey) -> Result<(), Error> {
-        let public = BASE64_URL_SAFE_NO_PAD.encode(key.verifying_key().as_bytes());
+        let signature = key.sign(&self.digest()?);
+        self.push(&key.verifying_key(), &signature)
+    }
+
+    /// A signature made elsewhere, by whichever key of `keys` it verifies under; a key signs once.
+    ///
+    /// # Errors
+    /// The signature is malformed, verifies under no key of `keys`, or its key already signed.
+    pub fn attach_signature(&mut self, keys: &ReleaseKeys, signature: &[u8]) -> Result<(), Error> {
+        let digest = self.digest()?;
+        let signature = Signature::from_slice(signature)
+            .map_err(|_| refuse("signature is not 64 bytes of Ed25519"))?;
+        let key = keys
+            .keys
+            .iter()
+            .find(|k| k.verify_strict(&digest, &signature).is_ok())
+            .ok_or_else(|| refuse("signature verifies under no release key"))?;
+        self.push(key, &signature)
+    }
+
+    fn push(&mut self, key: &VerifyingKey, signature: &Signature) -> Result<(), Error> {
+        let public = BASE64_URL_SAFE_NO_PAD.encode(key.as_bytes());
         if self.signatures.iter().any(|s| s.key == public) {
             return Err(refuse("this key has already signed it"));
         }
-        let digest = signing_digest(context::PLATFORM, &self.document).map_err(canonicalize)?;
         self.signatures.push(ReleaseSignature {
             key: public,
             algorithm: "ed25519".into(),
-            signature: BASE64_URL_SAFE_NO_PAD.encode(key.sign(&digest).to_bytes()),
+            signature: BASE64_URL_SAFE_NO_PAD.encode(signature.to_bytes()),
         });
         Ok(())
     }
@@ -144,20 +182,27 @@ fn refuse(m: &str) -> Error {
     Error::PlatformSignature(format!("platform document: {m}"))
 }
 
-/// Every signature must be by a distinct key of the set and verify: a stranger's or a broken one
-/// refuses the artifact rather than being skipped. Returns how many keys signed.
+/// Counts the distinct release keys of the set that signed. A signature by a key outside the set
+/// is skipped, neither counted nor verified: during a key-set transition one document carries
+/// signatures for both the old and the new set, and a stranger's signature adds no trust. A
+/// signature by a key of the set must be ed25519, verify, and appear once.
 pub fn count_signatures(signed: &SignedDocument, keys: &ReleaseKeys) -> Result<usize, Error> {
-    let digest = signing_digest(context::PLATFORM, &signed.document).map_err(canonicalize)?;
+    if signed.signatures.len() > MAX_SIGNATURES {
+        return Err(refuse("too many signatures"));
+    }
+    let digest = signed.digest()?;
     let mut seen: Vec<&VerifyingKey> = Vec::new();
     for s in &signed.signatures {
-        if s.algorithm != "ed25519" {
-            return Err(refuse(&format!("algorithm {:?}", s.algorithm)));
-        }
-        let key = BASE64_URL_SAFE_NO_PAD
+        let Some(key) = BASE64_URL_SAFE_NO_PAD
             .decode(&s.key)
             .ok()
             .and_then(|b| keys.keys.iter().find(|k| k.as_bytes().as_slice() == b))
-            .ok_or_else(|| refuse("a signature by a key outside the release key set"))?;
+        else {
+            continue;
+        };
+        if s.algorithm != "ed25519" {
+            return Err(refuse(&format!("algorithm {:?}", s.algorithm)));
+        }
         if seen.contains(&key) {
             return Err(refuse("two signatures by one release key"));
         }
@@ -195,6 +240,25 @@ pub fn verify(
     Ok(view)
 }
 
+const MAX_AGE_SECONDS: i64 = 180 * 24 * 60 * 60;
+
+/// A fresh install or browser has no version floor, so the CLI and the page refuse an old
+/// document, which could carry a weak TCB policy. `verify` does not call this: the KMS and the
+/// runtime take their clock from the host.
+///
+/// # Errors
+/// `issued_at` is not RFC 3339, or is more than 180 days before `now`.
+pub fn refuse_stale(issued_at: &str, now: SystemTime) -> Result<(), Error> {
+    let issued_at =
+        DateTime::parse_from_rfc3339(issued_at).map_err(|e| refuse(&format!("issued_at: {e}")))?;
+    if unix_seconds(now)?.saturating_sub(issued_at.timestamp()) > MAX_AGE_SECONDS {
+        return Err(refuse(
+            "the document is too old (issued over 180 days ago): fetch the current one",
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
@@ -209,6 +273,22 @@ mod tests {
             "policy": { "tcb_statuses": ["UpToDate"], "tolerated_advisories": [] },
             "reference_values": [], "kms_ca_pem": "", "kms_revisions": []
         })
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test(unsupported = test)]
+    fn a_document_older_than_180_days_is_refused() {
+        let now = SystemTime::from(DateTime::from_timestamp(1_800_000_000, 0).unwrap());
+        let issued = |days: i64| {
+            DateTime::from_timestamp(1_800_000_000 - days * 86_400, 0)
+                .unwrap()
+                .to_rfc3339()
+        };
+        refuse_stale(&issued(179), now).unwrap();
+        let err = refuse_stale(&issued(181), now).unwrap_err().to_string();
+        assert!(
+            err.contains("too old") && err.contains("fetch the current one"),
+            "{err}"
+        );
     }
 
     #[wasm_bindgen_test::wasm_bindgen_test(unsupported = test)]
@@ -265,12 +345,10 @@ mod tests {
 
         let mut extra = signed.clone();
         extra.add_signature(&stranger).unwrap();
-        assert!(
-            verify(&extra, &keys, now)
-                .unwrap_err()
-                .to_string()
-                .contains("outside")
-        );
+        assert_eq!(verify(&extra, &keys, now).unwrap().version, 3);
+        let mut flooded = signed.clone();
+        flooded.signatures = vec![signed.signatures[0].clone(); MAX_SIGNATURES + 1];
+        assert!(verify(&flooded, &keys, now).is_err());
         let mut twice = signed.clone();
         twice.signatures.push(signed.signatures[0].clone());
         assert!(
@@ -283,7 +361,23 @@ mod tests {
         swapped.signatures[1].signature = signed.signatures[0].signature.clone();
         assert!(verify(&swapped, &keys, now).is_err());
 
+        let old_set = ReleaseKeys::new(vec![a.verifying_key()], 1).unwrap();
+        let mut ab = sign(document(3, "2026-09-14T00:00:00Z"), &a).unwrap();
+        ab.add_signature(&b).unwrap();
+        assert_eq!(verify(&ab, &old_set, now).unwrap().version, 3);
+        assert_eq!(verify(&ab, &keys, now).unwrap().version, 3);
+        let a_only = sign(document(3, "2026-09-14T00:00:00Z"), &a).unwrap();
+        assert!(verify(&a_only, &keys, now).is_err());
+        let mut broken = ab.clone();
+        broken.signatures[0].signature = ab.signatures[1].signature.clone();
+        assert!(verify(&broken, &old_set, now).is_err());
+
         assert!(ReleaseKeys::new(vec![a.verifying_key()], 2).is_err());
+        let many: Vec<_> = (1..=17u8)
+            .map(|n| SigningKey::from_bytes(&[n; 32]).verifying_key())
+            .collect();
+        assert!(ReleaseKeys::new(many.clone(), 17).is_err());
+        assert!(ReleaseKeys::new(many, 16).is_ok());
         assert!(ReleaseKeys::new(vec![a.verifying_key()], 0).is_err());
         assert!(ReleaseKeys::new(vec![a.verifying_key(), a.verifying_key()], 1).is_err());
     }

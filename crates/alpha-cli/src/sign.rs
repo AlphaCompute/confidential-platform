@@ -11,8 +11,8 @@ use ed25519_dalek::SigningKey;
 use serde::Serialize;
 use serde_json::Value;
 
-/// One more signature on the artifact; every signature already on it must be by a distinct key of
-/// the set. Signing garbage is refused: the document must already be a platform document. Every
+/// One more signature on the artifact, by a key of the set that has not signed it yet.
+/// Signing garbage is refused: the document must already be a platform document. Every
 /// `kms_revisions` entry must be one of the supplied node Revisions, a dstack compose or a Kata
 /// init-data; the KMS sees only a Kata node's digest, so its init-data must pass the document's
 /// own `kata_policy` here, as a tenant's does at registration.
@@ -23,6 +23,57 @@ pub fn sign(
     composes: &[String],
     init_data: &[String],
 ) -> Result<SignedDocument, String> {
+    validate(&artifact, composes, init_data)?;
+    let before = platform::count_signatures(&artifact, keys).map_err(|e| e.to_string())?;
+    artifact.add_signature(key).map_err(|e| e.to_string())?;
+    counted_once_more(&artifact, keys, before)?;
+    Ok(artifact)
+}
+
+/// A signature by a key outside the set is skipped when counting, so a signing key that is not in
+/// the set would otherwise pass.
+fn counted_once_more(
+    artifact: &SignedDocument,
+    keys: &ReleaseKeys,
+    before: usize,
+) -> Result<(), String> {
+    let after = platform::count_signatures(artifact, keys).map_err(|e| e.to_string())?;
+    if after.checked_sub(before) != Some(1) {
+        return Err("the signing key is not in the release key set".into());
+    }
+    Ok(())
+}
+
+/// `sign` with a signature made outside this process, over the `digest` of the artifact, by one
+/// key of the set; the checks are `sign`'s.
+///
+/// # Errors
+/// `sign`'s, or the signature verifies under no key of the set.
+pub fn attach(
+    mut artifact: SignedDocument,
+    signature: &[u8],
+    keys: &ReleaseKeys,
+    composes: &[String],
+    init_data: &[String],
+) -> Result<SignedDocument, String> {
+    validate(&artifact, composes, init_data)?;
+    let before = platform::count_signatures(&artifact, keys).map_err(|e| e.to_string())?;
+    artifact
+        .attach_signature(keys, signature)
+        .map_err(|e| e.to_string())?;
+    counted_once_more(&artifact, keys, before)?;
+    Ok(artifact)
+}
+
+/// The document is a platform document and `kms_revisions` is exactly the supplied bytes.
+///
+/// # Errors
+/// The document is malformed or `kms_revisions` and the supplied bytes differ.
+pub fn validate(
+    artifact: &SignedDocument,
+    composes: &[String],
+    init_data: &[String],
+) -> Result<(), String> {
     let doc = serde_json::from_value::<PlatformDocument>(artifact.document.clone())
         .map_err(|e| format!("document: {e}"))?;
     let mut supplied = Vec::new();
@@ -52,9 +103,7 @@ pub fn sign(
             "kms_revisions {missing}: no compose or init-data supplied"
         ));
     }
-    artifact.add_signature(key).map_err(|e| e.to_string())?;
-    platform::count_signatures(&artifact, keys).map_err(|e| e.to_string())?;
-    Ok(artifact)
+    Ok(())
 }
 
 /// A platform document as a new artifact nobody has signed yet, anything else as
@@ -72,8 +121,10 @@ pub fn artifact(input: Value) -> Result<SignedDocument, String> {
 }
 
 /// What a signature would change, one line per changed value: `- /path: old` and `+ /path: new`
-/// against the published `previous` artifact, which must verify and carry a lower version; every
-/// value is new without one.
+/// against the published `previous` artifact, which must carry the version one below the
+/// document's and at least one signature by a key of the set: at a move to a larger set the
+/// published document carries only the old keys' signatures, and it is only the baseline here. Without one the document must be the genesis document, version 1, and every value
+/// is new.
 pub fn diff(
     previous: Option<&SignedDocument>,
     document: &Value,
@@ -81,20 +132,22 @@ pub fn diff(
     now: SystemTime,
 ) -> Result<String, String> {
     let empty = Value::Object(Default::default());
+    let version = document.get("version").and_then(Value::as_u64);
     let old = match previous {
         Some(previous) => {
+            let baseline = keys.with_threshold(1).map_err(|e| e.to_string())?;
             let old =
-                platform::verify(previous, keys, now).map_err(|e| format!("previous: {e}"))?;
-            let version = document.get("version").and_then(Value::as_u64);
-            if version.is_none_or(|v| v <= old.version) {
+                platform::verify(previous, &baseline, now).map_err(|e| format!("previous: {e}"))?;
+            if version != old.version.checked_add(1) {
                 return Err(format!(
-                    "document: version must be above the previous {}",
+                    "document: version must be the previous {} plus one",
                     old.version
                 ));
             }
             &previous.document
         }
-        None => &empty,
+        None if version == Some(1) => &empty,
+        None => return Err("document: only version 1 can be signed without --previous".into()),
     };
     let mut lines = Vec::new();
     changes("", Some(old), Some(document), &mut lines);
@@ -160,6 +213,7 @@ pub fn check(
     now: SystemTime,
 ) -> Result<Summary, String> {
     let document = platform::verify(artifact, keys, now).map_err(|e| e.to_string())?;
+    alpha_channel::platform::refuse_stale(&document.issued_at, now).map_err(|e| e.to_string())?;
     Ok(Summary {
         version: document.version,
         kms_ca_spki_sha256: ca_spki_sha256(&document.kms_ca_pem)?,
@@ -179,6 +233,11 @@ pub fn ca_spki_sha256(kms_ca_pem: &str) -> Result<Option<String>, String> {
     let der = alpha_client::tls::cert_from_pem(kms_ca_pem).map_err(|e| e.to_string())?;
     let spki = alpha_client::tls::spki_of(&der).map_err(|e| e.to_string())?;
     Ok(Some(alpha_channel::sha256_label(&spki)))
+}
+
+#[cfg(test)]
+pub(crate) fn now() -> SystemTime {
+    SystemTime::UNIX_EPOCH + std::time::Duration::from_hours(497_448)
 }
 
 #[cfg(test)]
@@ -217,7 +276,7 @@ mod tests {
             &[],
         )
         .unwrap();
-        let summary = check(&artifact, &key.verifying_key().into(), SystemTime::now()).unwrap();
+        let summary = check(&artifact, &key.verifying_key().into(), now()).unwrap();
         assert_eq!(
             summary,
             Summary {
@@ -227,8 +286,49 @@ mod tests {
             }
         );
         let other = SigningKey::from_bytes(&[9u8; 32]);
-        assert!(check(&artifact, &other.verifying_key().into(), SystemTime::now()).is_err());
+        assert!(check(&artifact, &other.verifying_key().into(), now()).is_err());
         assert!(ca_spki_sha256("not a pem").is_err());
+    }
+
+    #[test]
+    fn an_attached_signature_equals_the_one_made_by_the_key_and_a_stranger_is_refused() {
+        use ed25519_dalek::Signer as _;
+
+        let (a, b, stranger) = (
+            SigningKey::from_bytes(&[1u8; 32]),
+            SigningKey::from_bytes(&[2u8; 32]),
+            SigningKey::from_bytes(&[3u8; 32]),
+        );
+        let keys = ReleaseKeys::new(vec![a.verifying_key(), b.verifying_key()], 2).unwrap();
+        let compose = ["{}".to_owned()];
+        let new = || artifact(document(2, "", alpha_core::compose_hash("{}"))).unwrap();
+        let by_a = sign(new(), &a, &keys, &compose, &[]).unwrap();
+        let digest = by_a.digest().unwrap();
+        assert_eq!(digest, new().digest().unwrap());
+
+        let attached = attach(new(), &a.sign(&digest).to_bytes(), &keys, &compose, &[]).unwrap();
+        assert_eq!(attached.signatures, by_a.signatures);
+
+        let both = attach(
+            by_a.clone(),
+            &b.sign(&digest).to_bytes(),
+            &keys,
+            &compose,
+            &[],
+        );
+        assert_eq!(both.unwrap().signatures.len(), 2);
+        let twice = attach(
+            by_a.clone(),
+            &a.sign(&digest).to_bytes(),
+            &keys,
+            &compose,
+            &[],
+        );
+        assert!(twice.unwrap_err().contains("already signed"));
+        let foreign = stranger.sign(&digest).to_bytes();
+        assert!(attach(new(), &foreign, &keys, &compose, &[]).is_err());
+        assert!(attach(new(), &foreign[..63], &keys, &compose, &[]).is_err());
+        assert!(attach(new(), &a.sign(&digest).to_bytes(), &keys, &[], &[]).is_err());
     }
 
     #[test]
@@ -323,37 +423,39 @@ mod tests {
         let compose = ["{}".to_owned()];
         let v1 = document(1, "", hash);
         let half = sign(artifact(v1.clone()).unwrap(), &a, &keys, &compose, &[]).unwrap();
-        assert!(check(&half, &keys, SystemTime::now()).is_err());
+        assert!(check(&half, &keys, now()).is_err());
         assert!(sign(half.clone(), &a, &keys, &compose, &[]).is_err());
         let stranger = SigningKey::from_bytes(&[4u8; 32]);
         assert!(sign(half.clone(), &stranger, &keys, &compose, &[]).is_err());
         let published = sign(half, &c, &keys, &compose, &[]).unwrap();
-        assert_eq!(
-            check(&published, &keys, SystemTime::now()).unwrap().version,
-            1
-        );
+        assert_eq!(check(&published, &keys, now()).unwrap().version, 1);
 
         let mut v2 = v1.clone();
         v2["version"] = json!(2);
         v2["policy"]["tolerated_advisories"] = json!(["INTEL-SA-00837"]);
-        let shown = diff(Some(&published), &v2, &keys, SystemTime::now()).unwrap();
+        let shown = diff(Some(&published), &v2, &keys, now()).unwrap();
         assert_eq!(
             shown,
             "- /version: 1\n+ /version: 2\n+ /policy/tolerated_advisories/0: \"INTEL-SA-00837\""
         );
-        let err = diff(Some(&published), &v1, &keys, SystemTime::now()).unwrap_err();
-        assert!(err.contains("above the previous 1"), "{err}");
+        let err = diff(Some(&published), &v1, &keys, now()).unwrap_err();
+        assert!(err.contains("the previous 1 plus one"), "{err}");
+        let mut skip = v2.clone();
+        skip["version"] = json!(3);
+        assert!(diff(Some(&published), &skip, &keys, now()).is_err());
         assert!(
-            diff(None, &v1, &keys, SystemTime::now())
+            diff(None, &v1, &keys, now())
                 .unwrap()
                 .contains("+ /version: 1")
         );
+        let err = diff(None, &v2, &keys, now()).unwrap_err();
+        assert!(err.contains("without --previous"), "{err}");
 
         let mut v3 = v1;
-        v3["version"] = json!(3);
+        v3["version"] = json!(2);
         v3["hidden\n+ /x"] = json!(null);
         v3["policy"]["note"] = json!("\u{9b}2J\u{202e}");
-        let shown = diff(Some(&published), &v3, &keys, SystemTime::now()).unwrap();
+        let shown = diff(Some(&published), &v3, &keys, now()).unwrap();
         assert!(shown.contains("+ /hidden\\u{a}+ ~1x: null"), "{shown}");
         assert!(
             shown.contains("+ /policy/note: \"\\u{9b}2J\\u{202e}\""),
@@ -363,5 +465,69 @@ mod tests {
         let mut fields = v2.clone();
         fields["signatures"] = json!([]);
         assert_eq!(artifact(fields.clone()).unwrap().document, fields);
+    }
+
+    #[test]
+    fn check_refuses_a_stale_document_but_diff_accepts_a_stale_previous() {
+        let key = SigningKey::from_bytes(&[8u8; 32]);
+        let keys: ReleaseKeys = key.verifying_key().into();
+        let hash = alpha_core::compose_hash("{}");
+        let compose = ["{}".to_owned()];
+        let old = sign(
+            artifact(document(1, "", hash)).unwrap(),
+            &key,
+            &keys,
+            &compose,
+            &[],
+        )
+        .unwrap();
+        let later = now() + std::time::Duration::from_hours(181 * 24);
+        assert!(check(&old, &keys, later).unwrap_err().contains("too old"));
+        diff(Some(&old), &document(2, "", hash), &keys, later).unwrap();
+    }
+
+    #[test]
+    fn a_previous_signed_by_the_smaller_set_is_a_baseline_but_the_new_document_needs_the_threshold()
+    {
+        let [a, b, c] = [1u8, 2, 3].map(|n| SigningKey::from_bytes(&[n; 32]));
+        let old_set: ReleaseKeys = a.verifying_key().into();
+        let keys = ReleaseKeys::new(
+            vec![a.verifying_key(), b.verifying_key(), c.verifying_key()],
+            2,
+        )
+        .unwrap();
+        let hash = alpha_core::compose_hash("{}");
+        let compose = ["{}".to_owned()];
+        let previous = sign(
+            artifact(document(1, "", hash)).unwrap(),
+            &a,
+            &old_set,
+            &compose,
+            &[],
+        )
+        .unwrap();
+        assert!(check(&previous, &keys, now()).is_err());
+        let next = document(2, "", hash);
+        diff(Some(&previous), &next, &keys, now()).unwrap();
+        let by_a = sign(artifact(next).unwrap(), &a, &keys, &compose, &[]).unwrap();
+        assert!(check(&by_a, &keys, now()).is_err());
+        let by_ab = sign(by_a, &b, &keys, &compose, &[]).unwrap();
+        assert_eq!(check(&by_ab, &keys, now()).unwrap().version, 2);
+
+        let stranger = SigningKey::from_bytes(&[4u8; 32]);
+        let unsigned = artifact(document(1, "", hash)).unwrap();
+        let by_stranger = SignedDocument {
+            signatures: sign(
+                unsigned,
+                &stranger,
+                &stranger.verifying_key().into(),
+                &compose,
+                &[],
+            )
+            .unwrap()
+            .signatures,
+            ..previous
+        };
+        assert!(diff(Some(&by_stranger), &document(2, "", hash), &keys, now()).is_err());
     }
 }
