@@ -23,6 +23,57 @@ pub fn sign(
     composes: &[String],
     init_data: &[String],
 ) -> Result<SignedDocument, String> {
+    validate(&artifact, composes, init_data)?;
+    let before = platform::count_signatures(&artifact, keys).map_err(|e| e.to_string())?;
+    artifact.add_signature(key).map_err(|e| e.to_string())?;
+    counted_once_more(&artifact, keys, before)?;
+    Ok(artifact)
+}
+
+/// A signature by a key outside the set is skipped when counting, so a signing key that is not in
+/// the set would otherwise pass.
+fn counted_once_more(
+    artifact: &SignedDocument,
+    keys: &ReleaseKeys,
+    before: usize,
+) -> Result<(), String> {
+    let after = platform::count_signatures(artifact, keys).map_err(|e| e.to_string())?;
+    if after.checked_sub(before) != Some(1) {
+        return Err("the signing key is not in the release key set".into());
+    }
+    Ok(())
+}
+
+/// `sign` with a signature made outside this process, over the `digest` of the artifact, by one
+/// key of the set; the checks are `sign`'s.
+///
+/// # Errors
+/// `sign`'s, or the signature verifies under no key of the set.
+pub fn attach(
+    mut artifact: SignedDocument,
+    signature: &[u8],
+    keys: &ReleaseKeys,
+    composes: &[String],
+    init_data: &[String],
+) -> Result<SignedDocument, String> {
+    validate(&artifact, composes, init_data)?;
+    let before = platform::count_signatures(&artifact, keys).map_err(|e| e.to_string())?;
+    artifact
+        .attach_signature(keys, signature)
+        .map_err(|e| e.to_string())?;
+    counted_once_more(&artifact, keys, before)?;
+    Ok(artifact)
+}
+
+/// The document is a platform document and `kms_revisions` is exactly the supplied bytes.
+///
+/// # Errors
+/// The document is malformed or `kms_revisions` and the supplied bytes differ.
+pub fn validate(
+    artifact: &SignedDocument,
+    composes: &[String],
+    init_data: &[String],
+) -> Result<(), String> {
     let doc = serde_json::from_value::<PlatformDocument>(artifact.document.clone())
         .map_err(|e| format!("document: {e}"))?;
     let mut supplied = Vec::new();
@@ -52,13 +103,7 @@ pub fn sign(
             "kms_revisions {missing}: no compose or init-data supplied"
         ));
     }
-    let before = platform::count_signatures(&artifact, keys).map_err(|e| e.to_string())?;
-    artifact.add_signature(key).map_err(|e| e.to_string())?;
-    let after = platform::count_signatures(&artifact, keys).map_err(|e| e.to_string())?;
-    if after.checked_sub(before) != Some(1) {
-        return Err("the signing key is not in the release key set".into());
-    }
-    Ok(artifact)
+    Ok(())
 }
 
 /// A platform document as a new artifact nobody has signed yet, anything else as
@@ -235,6 +280,47 @@ mod tests {
         let other = SigningKey::from_bytes(&[9u8; 32]);
         assert!(check(&artifact, &other.verifying_key().into(), SystemTime::now()).is_err());
         assert!(ca_spki_sha256("not a pem").is_err());
+    }
+
+    #[test]
+    fn an_attached_signature_equals_the_one_made_by_the_key_and_a_stranger_is_refused() {
+        use ed25519_dalek::Signer as _;
+
+        let (a, b, stranger) = (
+            SigningKey::from_bytes(&[1u8; 32]),
+            SigningKey::from_bytes(&[2u8; 32]),
+            SigningKey::from_bytes(&[3u8; 32]),
+        );
+        let keys = ReleaseKeys::new(vec![a.verifying_key(), b.verifying_key()], 2).unwrap();
+        let compose = ["{}".to_owned()];
+        let new = || artifact(document(2, "", alpha_core::compose_hash("{}"))).unwrap();
+        let by_a = sign(new(), &a, &keys, &compose, &[]).unwrap();
+        let digest = by_a.digest().unwrap();
+        assert_eq!(digest, new().digest().unwrap());
+
+        let attached = attach(new(), &a.sign(&digest).to_bytes(), &keys, &compose, &[]).unwrap();
+        assert_eq!(attached.signatures, by_a.signatures);
+
+        let both = attach(
+            by_a.clone(),
+            &b.sign(&digest).to_bytes(),
+            &keys,
+            &compose,
+            &[],
+        );
+        assert_eq!(both.unwrap().signatures.len(), 2);
+        let twice = attach(
+            by_a.clone(),
+            &a.sign(&digest).to_bytes(),
+            &keys,
+            &compose,
+            &[],
+        );
+        assert!(twice.unwrap_err().contains("already signed"));
+        let foreign = stranger.sign(&digest).to_bytes();
+        assert!(attach(new(), &foreign, &keys, &compose, &[]).is_err());
+        assert!(attach(new(), &foreign[..63], &keys, &compose, &[]).is_err());
+        assert!(attach(new(), &a.sign(&digest).to_bytes(), &keys, &[], &[]).is_err());
     }
 
     #[test]
