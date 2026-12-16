@@ -1089,9 +1089,7 @@ async fn attest_release_revoke_and_tamper() {
         StatusCode::OK,
         "retired: objects signed before revoked_at stay valid"
     );
-    let (hr, adm) = (&h, &admin);
-    let revoke = |reason: &'static str| async move {
-        let (h, admin) = (hr, adm);
+    let revoke = async |reason: &str| {
         let payload = json!({ "key_id": admin.0, "reason": reason, "issued_at": rfc3339(h.now() + Duration::from_secs(1)) });
         h.post(
             &format!("/v1/keys/{}/revoke", admin.0),

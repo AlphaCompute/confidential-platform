@@ -853,25 +853,19 @@ pub async fn revoke_key(
             .await?
             .filter(|k| k.org_id == chain.key.org_id)
             .ok_or_else(|| ApiError::not_found("no such key"))?;
-        let (revoked_at, reason) = match (target.revoked_at, target.revocation_reason) {
-            (Some(t), Some(reason)) if reason == "retired" && p.reason == "compromised" => {
+        let (revoked_at, reason, changed) = match (target.revoked_at, target.revocation_reason) {
+            (Some(t), Some(reason)) if reason != "retired" || p.reason != "compromised" => {
+                (t, reason, false)
+            }
+            (Some(t), Some(_)) => {
                 sqlx::query!(
                     "update principal_keys set revocation_reason = 'compromised' where id = $1",
                     target.id,
                 )
                 .execute(&mut *tx)
                 .await?;
-                audited(
-                    &mut tx,
-                    &chain,
-                    "key.revoke",
-                    format!("key:{}", target.id),
-                    json!({ "reason": p.reason }),
-                )
-                .await?;
-                (t, p.reason.clone())
+                (t, p.reason.clone(), true)
             }
-            (Some(t), Some(reason)) => (t, reason),
             _ => {
                 let t = sqlx::query_scalar!(
                     "update principal_keys set revoked_at = now(), revocation_reason = $2::principal_key_revocation
@@ -882,17 +876,19 @@ pub async fn revoke_key(
                 .fetch_one(&mut *tx)
                 .await?
                 .ok_or_else(|| ApiError::internal("revoked_at was not set"))?;
-                audited(
-                    &mut tx,
-                    &chain,
-                    "key.revoke",
-                    format!("key:{}", target.id),
-                    json!({ "reason": p.reason }),
-                )
-                .await?;
-                (t, p.reason.clone())
+                (t, p.reason.clone(), true)
             }
         };
+        if changed {
+            audited(
+                &mut tx,
+                &chain,
+                "key.revoke",
+                format!("key:{}", target.id),
+                json!({ "reason": p.reason }),
+            )
+            .await?;
+        }
         tx.commit().await?;
         Ok(
             json!({ "key_id": target.id, "revoked_at": rfc3339(revoked_at.into()), "reason": reason }),
