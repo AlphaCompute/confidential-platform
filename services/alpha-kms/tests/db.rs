@@ -1089,13 +1089,28 @@ async fn attest_release_revoke_and_tamper() {
         StatusCode::OK,
         "retired: objects signed before revoked_at stay valid"
     );
-    sqlx::query!(
-        "update principal_keys set revocation_reason = 'compromised' where id = $1",
-        Uuid::from(admin.0)
-    )
-    .execute(&h.pool)
-    .await
-    .unwrap();
+    let (hr, adm) = (&h, &admin);
+    let revoke = |reason: &'static str| async move {
+        let (h, admin) = (hr, adm);
+        let payload = json!({ "key_id": admin.0, "reason": reason, "issued_at": rfc3339(h.now() + Duration::from_secs(1)) });
+        h.post(
+            &format!("/v1/keys/{}/revoke", admin.0),
+            h.signed(context::CONTROL, payload, &h.root),
+        )
+        .await
+    };
+    let (status, escalated) = revoke("compromised").await;
+    assert_eq!(status, StatusCode::OK, "{escalated}");
+    assert_eq!(escalated["reason"], "compromised");
+    assert_eq!(escalated["revoked_at"], reply["revoked_at"]);
+    let (status, downgraded) = revoke("retired").await;
+    assert_eq!(status, StatusCode::OK, "{downgraded}");
+    assert_eq!(downgraded["reason"], "compromised");
+    let audited = h.audit("key.revoke").await;
+    assert!(
+        audited.iter().any(|(_, _, d)| d["reason"] == "compromised"),
+        "{audited:?}"
+    );
     let (status, reply) = send(instance.get(&secret_url)).await;
     assert_eq!(
         (status, code(&reply)),

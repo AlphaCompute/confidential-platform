@@ -854,6 +854,23 @@ pub async fn revoke_key(
             .filter(|k| k.org_id == chain.key.org_id)
             .ok_or_else(|| ApiError::not_found("no such key"))?;
         let (revoked_at, reason) = match (target.revoked_at, target.revocation_reason) {
+            (Some(t), Some(reason)) if reason == "retired" && p.reason == "compromised" => {
+                sqlx::query!(
+                    "update principal_keys set revocation_reason = 'compromised' where id = $1",
+                    target.id,
+                )
+                .execute(&mut *tx)
+                .await?;
+                audited(
+                    &mut tx,
+                    &chain,
+                    "key.revoke",
+                    format!("key:{}", target.id),
+                    json!({ "reason": p.reason }),
+                )
+                .await?;
+                (t, p.reason.clone())
+            }
             (Some(t), Some(reason)) => (t, reason),
             _ => {
                 let t = sqlx::query_scalar!(

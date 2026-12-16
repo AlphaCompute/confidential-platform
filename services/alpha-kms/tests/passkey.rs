@@ -615,7 +615,7 @@ async fn a_passkey_body_without_its_assertion_fields_is_malformed() {
 }
 
 #[tokio::test]
-async fn concurrent_key_revocations_keep_the_first() {
+async fn concurrent_key_revocations_settle_on_compromised_with_one_audit_per_change() {
     let Some(h) = harness().await else {
         return;
     };
@@ -636,10 +636,9 @@ async fn concurrent_key_revocations_keep_the_first() {
                 .fetch_one(&h.pool)
                 .await
                 .unwrap();
-        assert_eq!(
-            (&r1["reason"], &r2["reason"]),
-            (&json!(stored), &json!(stored))
-        );
+        assert_eq!(stored, "compromised");
+        assert_eq!(r1["reason"], "compromised");
+        assert!(r2["reason"] == "compromised" || r2["reason"] == "retired");
         assert_eq!(r1["revoked_at"], r2["revoked_at"]);
         let audits: i64 = sqlx::query_scalar(
             "select count(*) from audit_log where action = 'key.revoke' and object = $1",
@@ -648,6 +647,6 @@ async fn concurrent_key_revocations_keep_the_first() {
         .fetch_one(&h.pool)
         .await
         .unwrap();
-        assert_eq!(audits, 1);
+        assert_eq!(audits, if r2["reason"] == "retired" { 2 } else { 1 });
     }
 }

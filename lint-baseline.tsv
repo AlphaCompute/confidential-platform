@@ -40,7 +40,7 @@ clippy	self_named_module_files	3
 clippy	semicolon_if_nothing_returned	16
 clippy	similar_names	8
 clippy	single_char_pattern	1
-clippy	single_match_else	6
+clippy	single_match_else	5
 clippy	stable_sort_primitive	2
 clippy	string_slice	7
 clippy	struct_field_names	1
