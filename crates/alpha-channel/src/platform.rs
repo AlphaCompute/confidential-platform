@@ -60,7 +60,7 @@ pub struct ReleaseKeys {
 impl ReleaseKeys {
     pub fn new(keys: Vec<VerifyingKey>, threshold: usize) -> Result<Self, Error> {
         let malformed = |m: String| Err(Error::Malformed(format!("release key set: {m}")));
-        if threshold == 0 || threshold > keys.len() {
+        if threshold == 0 || threshold > keys.len().min(MAX_SIGNATURES) {
             return malformed(format!("threshold {threshold} of {} keys", keys.len()));
         }
         if keys.iter().any(VerifyingKey::is_weak) {
@@ -302,6 +302,11 @@ mod tests {
         assert!(verify(&broken, &old_set, now).is_err());
 
         assert!(ReleaseKeys::new(vec![a.verifying_key()], 2).is_err());
+        let many: Vec<_> = (1..=17u8)
+            .map(|n| SigningKey::from_bytes(&[n; 32]).verifying_key())
+            .collect();
+        assert!(ReleaseKeys::new(many.clone(), 17).is_err());
+        assert!(ReleaseKeys::new(many, 16).is_ok());
         assert!(ReleaseKeys::new(vec![a.verifying_key()], 0).is_err());
         assert!(ReleaseKeys::new(vec![a.verifying_key(), a.verifying_key()], 1).is_err());
     }
