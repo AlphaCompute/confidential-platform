@@ -122,6 +122,14 @@ fn pin(hash: &str) -> Result<ComposeHash, AppraisalError> {
     hash.parse().map_err(|_| failed("pinned root"))
 }
 
+#[cfg(fuzzing)]
+pub fn fuzz(xml: &[u8]) {
+    let _ = verify_rim(
+        xml,
+        std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_792_411_200),
+    );
+}
+
 fn verify_rim(xml: &[u8], now: SystemTime) -> Result<Rim, AppraisalError> {
     let text = std::str::from_utf8(xml).map_err(|_| failed("not UTF-8"))?;
     let doc = Document::parse(text).map_err(|e| failed(format!("not XML: {e}")))?;
