@@ -121,8 +121,9 @@ pub fn artifact(input: Value) -> Result<SignedDocument, String> {
 }
 
 /// What a signature would change, one line per changed value: `- /path: old` and `+ /path: new`
-/// against the published `previous` artifact, which must verify and carry the version one below the
-/// document's. Without one the document must be the genesis document, version 1, and every value
+/// against the published `previous` artifact, which must carry the version one below the
+/// document's and at least one signature by a key of the set: at a move to a larger set the
+/// published document carries only the old keys' signatures, and it is only the baseline here. Without one the document must be the genesis document, version 1, and every value
 /// is new.
 pub fn diff(
     previous: Option<&SignedDocument>,
@@ -134,8 +135,9 @@ pub fn diff(
     let version = document.get("version").and_then(Value::as_u64);
     let old = match previous {
         Some(previous) => {
+            let baseline = keys.with_threshold(1).map_err(|e| e.to_string())?;
             let old =
-                platform::verify(previous, keys, now).map_err(|e| format!("previous: {e}"))?;
+                platform::verify(previous, &baseline, now).map_err(|e| format!("previous: {e}"))?;
             if version != old.version.checked_add(1) {
                 return Err(format!(
                     "document: version must be the previous {} plus one",
@@ -482,5 +484,50 @@ mod tests {
         let later = now() + std::time::Duration::from_secs(181 * 86_400);
         assert!(check(&old, &keys, later).unwrap_err().contains("too old"));
         diff(Some(&old), &document(2, "", hash), &keys, later).unwrap();
+    }
+
+    #[test]
+    fn a_previous_signed_by_the_smaller_set_is_a_baseline_but_the_new_document_needs_the_threshold()
+    {
+        let [a, b, c] = [1u8, 2, 3].map(|n| SigningKey::from_bytes(&[n; 32]));
+        let old_set: ReleaseKeys = a.verifying_key().into();
+        let keys = ReleaseKeys::new(
+            vec![a.verifying_key(), b.verifying_key(), c.verifying_key()],
+            2,
+        )
+        .unwrap();
+        let hash = alpha_core::compose_hash("{}");
+        let compose = ["{}".to_owned()];
+        let previous = sign(
+            artifact(document(1, "", hash)).unwrap(),
+            &a,
+            &old_set,
+            &compose,
+            &[],
+        )
+        .unwrap();
+        assert!(check(&previous, &keys, now()).is_err());
+        let next = document(2, "", hash);
+        diff(Some(&previous), &next, &keys, now()).unwrap();
+        let by_a = sign(artifact(next).unwrap(), &a, &keys, &compose, &[]).unwrap();
+        assert!(check(&by_a, &keys, now()).is_err());
+        let by_ab = sign(by_a, &b, &keys, &compose, &[]).unwrap();
+        assert_eq!(check(&by_ab, &keys, now()).unwrap().version, 2);
+
+        let stranger = SigningKey::from_bytes(&[4u8; 32]);
+        let unsigned = artifact(document(1, "", hash)).unwrap();
+        let by_stranger = SignedDocument {
+            signatures: sign(
+                unsigned,
+                &stranger,
+                &stranger.verifying_key().into(),
+                &compose,
+                &[],
+            )
+            .unwrap()
+            .signatures,
+            ..previous
+        };
+        assert!(diff(Some(&by_stranger), &document(2, "", hash), &keys, now()).is_err());
     }
 }
