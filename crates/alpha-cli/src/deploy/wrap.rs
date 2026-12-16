@@ -1319,7 +1319,7 @@ mod tests {
             "ghcr.io/alphacompute/alpha-runtime@sha256:{}",
             "7d".repeat(32)
         );
-        let now = SystemTime::now();
+        let now = crate::sign::now();
         let pem = ca.cert.pem();
         let compose = ["{}".to_owned()];
         let artifact = crate::sign::sign(

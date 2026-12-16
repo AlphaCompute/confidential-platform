@@ -211,6 +211,7 @@ pub fn check(
     now: SystemTime,
 ) -> Result<Summary, String> {
     let document = platform::verify(artifact, keys, now).map_err(|e| e.to_string())?;
+    alpha_channel::platform::refuse_stale(&document.issued_at, now).map_err(|e| e.to_string())?;
     Ok(Summary {
         version: document.version,
         kms_ca_spki_sha256: ca_spki_sha256(&document.kms_ca_pem)?,
@@ -230,6 +231,11 @@ pub fn ca_spki_sha256(kms_ca_pem: &str) -> Result<Option<String>, String> {
     let der = alpha_client::tls::cert_from_pem(kms_ca_pem).map_err(|e| e.to_string())?;
     let spki = alpha_client::tls::spki_of(&der).map_err(|e| e.to_string())?;
     Ok(Some(alpha_channel::sha256_label(&spki)))
+}
+
+#[cfg(test)]
+pub(crate) fn now() -> SystemTime {
+    SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1790812800)
 }
 
 #[cfg(test)]
@@ -268,7 +274,7 @@ mod tests {
             &[],
         )
         .unwrap();
-        let summary = check(&artifact, &key.verifying_key().into(), SystemTime::now()).unwrap();
+        let summary = check(&artifact, &key.verifying_key().into(), now()).unwrap();
         assert_eq!(
             summary,
             Summary {
@@ -278,7 +284,7 @@ mod tests {
             }
         );
         let other = SigningKey::from_bytes(&[9u8; 32]);
-        assert!(check(&artifact, &other.verifying_key().into(), SystemTime::now()).is_err());
+        assert!(check(&artifact, &other.verifying_key().into(), now()).is_err());
         assert!(ca_spki_sha256("not a pem").is_err());
     }
 
@@ -415,42 +421,39 @@ mod tests {
         let compose = ["{}".to_owned()];
         let v1 = document(1, "", hash);
         let half = sign(artifact(v1.clone()).unwrap(), &a, &keys, &compose, &[]).unwrap();
-        assert!(check(&half, &keys, SystemTime::now()).is_err());
+        assert!(check(&half, &keys, now()).is_err());
         assert!(sign(half.clone(), &a, &keys, &compose, &[]).is_err());
         let stranger = SigningKey::from_bytes(&[4u8; 32]);
         assert!(sign(half.clone(), &stranger, &keys, &compose, &[]).is_err());
         let published = sign(half, &c, &keys, &compose, &[]).unwrap();
-        assert_eq!(
-            check(&published, &keys, SystemTime::now()).unwrap().version,
-            1
-        );
+        assert_eq!(check(&published, &keys, now()).unwrap().version, 1);
 
         let mut v2 = v1.clone();
         v2["version"] = json!(2);
         v2["policy"]["tolerated_advisories"] = json!(["INTEL-SA-00837"]);
-        let shown = diff(Some(&published), &v2, &keys, SystemTime::now()).unwrap();
+        let shown = diff(Some(&published), &v2, &keys, now()).unwrap();
         assert_eq!(
             shown,
             "- /version: 1\n+ /version: 2\n+ /policy/tolerated_advisories/0: \"INTEL-SA-00837\""
         );
-        let err = diff(Some(&published), &v1, &keys, SystemTime::now()).unwrap_err();
+        let err = diff(Some(&published), &v1, &keys, now()).unwrap_err();
         assert!(err.contains("the previous 1 plus one"), "{err}");
         let mut skip = v2.clone();
         skip["version"] = json!(3);
-        assert!(diff(Some(&published), &skip, &keys, SystemTime::now()).is_err());
+        assert!(diff(Some(&published), &skip, &keys, now()).is_err());
         assert!(
-            diff(None, &v1, &keys, SystemTime::now())
+            diff(None, &v1, &keys, now())
                 .unwrap()
                 .contains("+ /version: 1")
         );
-        let err = diff(None, &v2, &keys, SystemTime::now()).unwrap_err();
+        let err = diff(None, &v2, &keys, now()).unwrap_err();
         assert!(err.contains("without --previous"), "{err}");
 
         let mut v3 = v1;
         v3["version"] = json!(2);
         v3["hidden\n+ /x"] = json!(null);
         v3["policy"]["note"] = json!("\u{9b}2J\u{202e}");
-        let shown = diff(Some(&published), &v3, &keys, SystemTime::now()).unwrap();
+        let shown = diff(Some(&published), &v3, &keys, now()).unwrap();
         assert!(shown.contains("+ /hidden\\u{a}+ ~1x: null"), "{shown}");
         assert!(
             shown.contains("+ /policy/note: \"\\u{9b}2J\\u{202e}\""),
@@ -460,5 +463,24 @@ mod tests {
         let mut fields = v2.clone();
         fields["signatures"] = json!([]);
         assert_eq!(artifact(fields.clone()).unwrap().document, fields);
+    }
+
+    #[test]
+    fn check_refuses_a_stale_document_but_diff_accepts_a_stale_previous() {
+        let key = SigningKey::from_bytes(&[8u8; 32]);
+        let keys: ReleaseKeys = key.verifying_key().into();
+        let hash = alpha_core::compose_hash("{}");
+        let compose = ["{}".to_owned()];
+        let old = sign(
+            artifact(document(1, "", hash)).unwrap(),
+            &key,
+            &keys,
+            &compose,
+            &[],
+        )
+        .unwrap();
+        let later = now() + std::time::Duration::from_secs(181 * 86_400);
+        assert!(check(&old, &keys, later).unwrap_err().contains("too old"));
+        diff(Some(&old), &document(2, "", hash), &keys, later).unwrap();
     }
 }
