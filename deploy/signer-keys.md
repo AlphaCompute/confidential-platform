@@ -12,13 +12,21 @@ Then the set becomes {A, B, C} with threshold 2, and the first holder keeps key 
 2. New builds of `alpha-kms`, `alpha` and the signer page carry `{A, B, C}` with threshold 2.
    They refuse a document that carries only A's signature. A document that A signed alone
    therefore stops working with the old builds, and a withheld solo document stays useless.
-3. Old builds keep the 1-of-1 set and accept A's solo documents. Retire them.
+3. Old builds keep the 1-of-1 set and still accept A's solo documents. Only the retirement of
+   every old build stops that acceptance.
 
 Each holder generates their key on their own offline machine, with another person as witness,
 and the ceremony has a written record. Under 2-of-3, a shared machine would see every key, so
 one compromised machine could satisfy the threshold alone: no two keys ever touch the same
 machine. The steps below describe the full ceremony for the {A, B, C} set. The first holder
 follows the same steps for key A alone and commits a `prod.pub` with one line.
+
+At the 1-of-1 start, a reviewer who is not a holder takes the part of the other signers. This
+person builds the `alpha` binary on a machine of their own and compares the SHA-256 with the
+holder's build. The same person approves the pull request that commits `prod.pub`, after they
+compare its one line with the key of the record, typed from the record. Before the record has
+three keys, `RECORDED_KEY_2` and `RECORDED_KEY_3` in the commands below do not exist: list only
+`RECORDED_KEY_1`.
 
 ## Before the ceremony
 
