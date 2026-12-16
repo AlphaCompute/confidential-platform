@@ -42,14 +42,16 @@ pub async fn load_stored(node: &Node) -> Result<Option<Verified>, ApiError> {
 }
 
 /// Applies a verified document: the row moves only to a higher version (with a
-/// `platform.reload` audit row), memory follows the row.
+/// `platform.reload` audit row), memory follows the row. The same version is accepted only with the
+/// same document; its signatures may differ.
 pub async fn apply(node: &Node, verified: Verified) -> Result<(), ApiError> {
     let version = i32::try_from(verified.document.version)
         .map_err(|_| ApiError::internal("platform document version overflows"))?;
     let mut tx = node.begin().await?;
-    let stored = sqlx::query_scalar!("select version from platform_document for update")
+    let row = sqlx::query!("select version, document from platform_document for update")
         .fetch_optional(&mut *tx)
         .await?;
+    let stored = row.as_ref().map(|r| r.version);
     match stored {
         Some(stored) if stored > version => {
             audit::node(
@@ -62,6 +64,21 @@ pub async fn apply(node: &Node, verified: Verified) -> Result<(), ApiError> {
             tx.commit().await?;
             return Err(ApiError::internal(format!(
                 "platform document version {version} is below the stored {stored}"
+            )));
+        }
+        Some(stored)
+            if stored == version && row.is_some_and(|r| r.document != verified.signed.document) =>
+        {
+            audit::node(
+                "platform.reload",
+                "denied",
+                json!({ "version": version, "stored": stored, "reason": "document differs at the stored version" }),
+            )
+            .insert(&mut *tx)
+            .await?;
+            tx.commit().await?;
+            return Err(ApiError::internal(format!(
+                "platform document version {version} differs from the stored one"
             )));
         }
         Some(stored) if stored == version => {}

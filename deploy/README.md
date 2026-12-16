@@ -84,8 +84,9 @@ One release signer adds `{ "compose_hash": "<from manifest.json>", "build": "kms
 `version`. Each signer in turn runs `alpha sign --release-key own.key --previous
 published.json …` on the document (the first) or on the artifact the last signer produced:
 it prints on stderr every value that changes against the published artifact, refuses a version
-that is not above it, and only then asks for the passphrase and appends one signature to
-`signatures[]`. The artifact `{document, signatures: [{key, algorithm, signature}]}` is
+other than the published one plus one, and only then asks for the passphrase and appends one
+signature to `signatures[]`. The day-0 document, version 1, is the only one signed without
+`--previous`. The artifact `{document, signatures: [{key, algorithm, signature}]}` is
 published at the URL the nodes read as `ALPHACOMPUTE_PLATFORM_DOCUMENT_URL` once
 `alpha sign --check` accepts it, that is once the threshold of keys of the set has signed; a
 signature by a key outside the set, a broken one or two by one key refuse the whole artifact. The document must also carry a
@@ -144,7 +145,8 @@ the platform-document URL are served; the signed document lists the Revision.
    the CLI does not get it (connection lost, CLI killed), do not retry — the retry is refused
    as `already_exists` and nothing can unseal the row it wrote. Drop the database, recreate it
    (step 1) and bootstrap again; nothing else has been written yet.
-4. **Re-sign the document** with `kms_ca_pem` filled in; both nodes pick it up on their
+4. **Re-sign the document** as version 2 with `kms_ca_pem` filled in, `--previous` the artifact
+   published on day 0; both nodes pick it up on their
    five-minute timer. From now on `alpha sign --check` prints the two values a tenant pins.
 5. **The organization registers its root key** against the `org_id` the console shows, by
    posting `{payload, signature}` to `POST /v1/keys`: the payload is
