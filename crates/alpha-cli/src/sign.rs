@@ -11,8 +11,8 @@ use ed25519_dalek::SigningKey;
 use serde::Serialize;
 use serde_json::Value;
 
-/// One more signature on the artifact; every signature already on it must be by a distinct key of
-/// the set. Signing garbage is refused: the document must already be a platform document. Every
+/// One more signature on the artifact, by a key of the set that has not signed it yet.
+/// Signing garbage is refused: the document must already be a platform document. Every
 /// `kms_revisions` entry must be one of the supplied node Revisions, a dstack compose or a Kata
 /// init-data; the KMS sees only a Kata node's digest, so its init-data must pass the document's
 /// own `kata_policy` here, as a tenant's does at registration.
@@ -52,8 +52,12 @@ pub fn sign(
             "kms_revisions {missing}: no compose or init-data supplied"
         ));
     }
+    let before = platform::count_signatures(&artifact, keys).map_err(|e| e.to_string())?;
     artifact.add_signature(key).map_err(|e| e.to_string())?;
-    platform::count_signatures(&artifact, keys).map_err(|e| e.to_string())?;
+    let after = platform::count_signatures(&artifact, keys).map_err(|e| e.to_string())?;
+    if after.checked_sub(before) != Some(1) {
+        return Err("the signing key is not in the release key set".into());
+    }
     Ok(artifact)
 }
 

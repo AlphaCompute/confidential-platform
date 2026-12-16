@@ -110,6 +110,8 @@ pub fn release_keys() -> Result<ReleaseKeys, Error> {
     ReleaseKeys::new(keys, threshold)
 }
 
+const MAX_SIGNATURES: usize = 16;
+
 pub fn sign(document: Value, key: &SigningKey) -> Result<SignedDocument, Error> {
     let mut signed = SignedDocument {
         document,
@@ -144,20 +146,27 @@ fn refuse(m: &str) -> Error {
     Error::PlatformSignature(format!("platform document: {m}"))
 }
 
-/// Every signature must be by a distinct key of the set and verify: a stranger's or a broken one
-/// refuses the artifact rather than being skipped. Returns how many keys signed.
+/// Counts the distinct release keys of the set that signed. A signature by a key outside the set
+/// is skipped, neither counted nor verified: during a key-set transition one document carries
+/// signatures for both the old and the new set, and a stranger's signature adds no trust. A
+/// signature by a key of the set must be ed25519, verify, and appear once.
 pub fn count_signatures(signed: &SignedDocument, keys: &ReleaseKeys) -> Result<usize, Error> {
+    if signed.signatures.len() > MAX_SIGNATURES {
+        return Err(refuse("too many signatures"));
+    }
     let digest = signing_digest(context::PLATFORM, &signed.document).map_err(canonicalize)?;
     let mut seen: Vec<&VerifyingKey> = Vec::new();
     for s in &signed.signatures {
-        if s.algorithm != "ed25519" {
-            return Err(refuse(&format!("algorithm {:?}", s.algorithm)));
-        }
-        let key = BASE64_URL_SAFE_NO_PAD
+        let Some(key) = BASE64_URL_SAFE_NO_PAD
             .decode(&s.key)
             .ok()
             .and_then(|b| keys.keys.iter().find(|k| k.as_bytes().as_slice() == b))
-            .ok_or_else(|| refuse("a signature by a key outside the release key set"))?;
+        else {
+            continue;
+        };
+        if s.algorithm != "ed25519" {
+            return Err(refuse(&format!("algorithm {:?}", s.algorithm)));
+        }
         if seen.contains(&key) {
             return Err(refuse("two signatures by one release key"));
         }
@@ -265,12 +274,10 @@ mod tests {
 
         let mut extra = signed.clone();
         extra.add_signature(&stranger).unwrap();
-        assert!(
-            verify(&extra, &keys, now)
-                .unwrap_err()
-                .to_string()
-                .contains("outside")
-        );
+        assert_eq!(verify(&extra, &keys, now).unwrap().version, 3);
+        let mut flooded = signed.clone();
+        flooded.signatures = vec![signed.signatures[0].clone(); MAX_SIGNATURES + 1];
+        assert!(verify(&flooded, &keys, now).is_err());
         let mut twice = signed.clone();
         twice.signatures.push(signed.signatures[0].clone());
         assert!(
@@ -282,6 +289,17 @@ mod tests {
         let mut swapped = signed.clone();
         swapped.signatures[1].signature = signed.signatures[0].signature.clone();
         assert!(verify(&swapped, &keys, now).is_err());
+
+        let old_set = ReleaseKeys::new(vec![a.verifying_key()], 1).unwrap();
+        let mut ab = sign(document(3, "2026-09-14T00:00:00Z"), &a).unwrap();
+        ab.add_signature(&b).unwrap();
+        assert_eq!(verify(&ab, &old_set, now).unwrap().version, 3);
+        assert_eq!(verify(&ab, &keys, now).unwrap().version, 3);
+        let a_only = sign(document(3, "2026-09-14T00:00:00Z"), &a).unwrap();
+        assert!(verify(&a_only, &keys, now).is_err());
+        let mut broken = ab.clone();
+        broken.signatures[0].signature = ab.signatures[1].signature.clone();
+        assert!(verify(&broken, &old_set, now).is_err());
 
         assert!(ReleaseKeys::new(vec![a.verifying_key()], 2).is_err());
         assert!(ReleaseKeys::new(vec![a.verifying_key()], 0).is_err());
