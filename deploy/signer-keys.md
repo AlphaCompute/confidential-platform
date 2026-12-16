@@ -1,10 +1,24 @@
 # The release signers' keys
 
-Three release signers hold one Ed25519 key each ([Release keys](README.md#release-keys)), and a
-document needs two of them. Each signer generates their key on their own offline machine, with
-another signer as witness, and the ceremony has a written record. A shared machine would see
-every key, so one compromised machine would satisfy the threshold alone: no two keys ever touch
-the same machine.
+Production release signing starts as a declared 1-of-1: one holder with one key, and a document
+needs that one signature ([Release keys](README.md#release-keys)). One person can sign alone.
+This is a known limit of the start, not a goal. It ends when three independent holders exist.
+Then the set becomes {A, B, C} with threshold 2, and the first holder keeps key A.
+
+## The transition to 2-of-3
+
+1. The KMS is upgraded first. Its build carries the new set and the threshold 2 before any
+   document needs two signatures.
+2. New builds of `alpha-kms`, `alpha` and the signer page carry `{A, B, C}` with threshold 2.
+   They refuse a document that carries only A's signature. A document that A signed alone
+   therefore stops working with the old builds, and a withheld solo document stays useless.
+3. Old builds keep the 1-of-1 set and accept A's solo documents. Retire them.
+
+Each holder generates their key on their own offline machine, with another person as witness,
+and the ceremony has a written record. Under 2-of-3, a shared machine would see every key, so
+one compromised machine could satisfy the threshold alone: no two keys ever touch the same
+machine. The steps below describe the full ceremony for the {A, B, C} set. The first holder
+follows the same steps for key A alone and commits a `prod.pub` with one line.
 
 ## Before the ceremony
 
@@ -72,7 +86,8 @@ watching the keyboard or a camera in the room. Only the hex public key leaves th
 ## The key set into `prod.pub`
 
 On an online machine, one signer opens a pull request against `main` that replaces
-`crates/alpha-channel/release-keys/prod.pub` with the three lines from the plain drives, nothing
+`crates/alpha-channel/release-keys/prod.pub` with the lines from the plain drives (one line at the 1-of-1 start, three for {A, B, C}),
+nothing
 else in the file. Each of the other two signers approves only after checking the file at the
 pull request's head against all three keys of the record, typed from the record, not copied
 from the diff:
@@ -82,7 +97,7 @@ printf '%s\n' RECORDED_KEY_1 RECORDED_KEY_2 RECORDED_KEY_3 | sort |
   diff - <(sort crates/alpha-channel/release-keys/prod.pub) && echo "the three recorded keys"
 ```
 
-The build alone is not enough: it accepts any two or more distinct keys, so a file holding only
+The build alone is not enough: for {A, B, C} it accepts any two or more distinct keys, so a file holding only
 the two approvers' keys would build and give them the whole threshold without the third signer.
 Before it merges, one approver checks that the production `alpha` builds: the `docker run`
 command in [Before the ceremony](#before-the-ceremony) without `--features dev`.

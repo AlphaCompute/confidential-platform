@@ -2,8 +2,8 @@
 //! still the placeholder or could never meet the production threshold, so no production image or
 //! page ships without the ceremony's keys.
 
-// The production threshold in src/platform.rs; release_keys() checks the same at runtime.
-const PRODUCTION_THRESHOLD: usize = 2;
+// ponytail: 1-of-1, one person signs alone, same as src/platform.rs; upgrade to {A,B,C} at 2, KMS first.
+const PRODUCTION_THRESHOLD: usize = 1;
 
 fn main() -> Result<(), String> {
     println!("cargo::rerun-if-changed=release-keys/prod.pub");
