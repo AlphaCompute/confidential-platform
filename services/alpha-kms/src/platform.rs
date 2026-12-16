@@ -52,6 +52,7 @@ pub async fn apply(node: &Node, verified: Verified) -> Result<(), ApiError> {
         .fetch_optional(&mut *tx)
         .await?;
     let stored = row.as_ref().map(|r| r.version);
+    let changed = row.is_some_and(|r| r.document != verified.signed.document);
     match stored {
         Some(stored) if stored > version => {
             audit::node(
@@ -66,9 +67,7 @@ pub async fn apply(node: &Node, verified: Verified) -> Result<(), ApiError> {
                 "platform document version {version} is below the stored {stored}"
             )));
         }
-        Some(stored)
-            if stored == version && row.is_some_and(|r| r.document != verified.signed.document) =>
-        {
+        Some(stored) if stored == version && changed => {
             audit::node(
                 "platform.reload",
                 "denied",
