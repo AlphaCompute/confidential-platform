@@ -91,7 +91,7 @@ impl From<VerifyingKey> for ReleaseKeys {
 }
 
 // A build holds one set only, so a production verifier cannot accept a dev-signed document.
-// ponytail: prod is 1-of-1, one person signs alone; upgrade to {A,B,C} at 2, KMS first; build.rs mirrors it.
+// ponytail: prod is 1-of-1, one person signs alone; upgrade to {A,B,C} at 2, publishing the A+B document before the KMS upgrade; build.rs mirrors it.
 #[cfg(feature = "dev")]
 const RELEASE_KEYS: (&str, usize) = (include_str!("../release-keys/dev.pub"), 1);
 #[cfg(not(feature = "dev"))]

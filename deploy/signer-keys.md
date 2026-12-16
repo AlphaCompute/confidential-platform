@@ -10,12 +10,14 @@ Then the set becomes {A, B, C} with threshold 2, and the first holder keeps key 
 1. Builds that carry the 1-of-1 set {A} skip a signature by a key outside the set. They count
    A's signature only.
 2. A document signed by A and B carries two signatures. It verifies under the old {A} build
-   with one signature and under the new {A, B, C} build with two. The KMS can therefore
-   be upgraded first, and the document is re-signed afterwards.
+   with one signature and under the new {A, B, C} build with two. Publish this document first.
 3. New builds of `alpha-kms`, `alpha` and the signer page carry {A, B, C} with threshold 2.
-   They refuse a document that carries only A's signature.
+   They refuse a document that carries only A's signature. Upgrade the KMS only after the
+   A and B document is published, so that the new KMS never runs without a platform document.
+   Then upgrade the other builds.
 4. Old builds keep the 1-of-1 set and still accept A's solo documents. Only the retirement of
    every old build stops that acceptance, so a withheld solo document stays valid until then.
+   Retire the old builds last.
 
 Each holder generates their key on their own offline machine, with another person as witness,
 and the ceremony has a written record. Under 2-of-3, a shared machine would see every key, so

@@ -2,7 +2,7 @@
 //! still the placeholder or could never meet the production threshold, so no production image or
 //! page ships without the ceremony's keys.
 
-// ponytail: 1-of-1, one person signs alone, same as src/platform.rs; upgrade to {A,B,C} at 2, KMS first.
+// ponytail: 1-of-1, one person signs alone, same as src/platform.rs; upgrade to {A,B,C} at 2, publishing the A+B document before the KMS upgrade.
 const PRODUCTION_THRESHOLD: usize = 1;
 
 fn main() -> Result<(), String> {
