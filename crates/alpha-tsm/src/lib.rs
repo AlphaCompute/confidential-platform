@@ -422,6 +422,21 @@ fn runtime_events(text: &str) -> Result<Vec<EventLogEntry>, Error> {
         .collect()
 }
 
+#[cfg(fuzzing)]
+pub mod fuzz {
+    pub fn boot_events(ccel: &[u8]) {
+        let _ = super::boot_events(ccel);
+    }
+
+    pub fn runtime_events(text: &str) {
+        let _ = super::runtime_events(text);
+    }
+
+    pub fn http_body(response: &[u8]) {
+        let _ = super::http_body(response);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
