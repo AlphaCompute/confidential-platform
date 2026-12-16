@@ -87,11 +87,11 @@ impl From<VerifyingKey> for ReleaseKeys {
 }
 
 // A build holds one set only, so a production verifier cannot accept a dev-signed document.
-// build.rs holds the production threshold too, to refuse a set that could never meet it.
+// ponytail: prod is 1-of-1, one person signs alone; upgrade to {A,B,C} at 2, KMS first; build.rs mirrors it.
 #[cfg(feature = "dev")]
 const RELEASE_KEYS: (&str, usize) = (include_str!("../release-keys/dev.pub"), 1);
 #[cfg(not(feature = "dev"))]
-const RELEASE_KEYS: (&str, usize) = (include_str!("../release-keys/prod.pub"), 2);
+const RELEASE_KEYS: (&str, usize) = (include_str!("../release-keys/prod.pub"), 1);
 
 /// The release key set compiled into this build, one hex public key per line, which `alpha-kms`,
 /// `alpha` and the page share; replaced at the ceremony, never in CI.

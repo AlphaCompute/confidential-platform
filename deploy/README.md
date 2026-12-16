@@ -59,8 +59,10 @@ Every build that verifies a platform document (`alpha-kms`, `alpha`, the signer 
 compiles in one release key set from `crates/alpha-channel/release-keys/`: `prod.pub` by default,
 `dev.pub` with the dev feature (`dev-root` for `alpha-kms`, `dev` for `alpha`, `FEATURES=dev`
 for the page). Each file holds one hex public key per line, and the threshold of signatures a
-document needs is compiled in beside it: 2 for production (three signers, one outside the
-company), 1 for dev. A production build holds no dev key and a dev build no production key, so
+document needs is compiled in beside it: 1 for production, 1 for dev. Production starts as a
+declared 1-of-1 with one holder. Once three independent holders exist, the set becomes {A, B, C}
+with threshold 2 and A stays; new builds then refuse a document that only A signed
+([the transition](signer-keys.md)). A production build holds no dev key and a dev build no production key, so
 neither accepts the other's documents. Until the offline key ceremony commits the production keys,
 `prod.pub` is a placeholder and every production build of those three fails at compile time,
 the `alpha-kms` job of a release included; the dev images, the dev `alpha`
