@@ -86,9 +86,8 @@ watching the keyboard or a camera in the room. Only the hex public key leaves th
 ## The key set into `prod.pub`
 
 On an online machine, one signer opens a pull request against `main` that replaces
-`crates/alpha-channel/release-keys/prod.pub` with the lines from the plain drives (one line at the 1-of-1 start, three for {A, B, C}),
-nothing
-else in the file. Each of the other two signers approves only after checking the file at the
+`crates/alpha-channel/release-keys/prod.pub` with the lines from the plain drives (one line at the 1-of-1 start, three for
+{A, B, C}), nothing else in the file. Each of the other two signers approves only after checking the file at the
 pull request's head against all three keys of the record, typed from the record, not copied
 from the diff:
 

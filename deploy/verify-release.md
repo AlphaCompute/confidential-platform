@@ -33,7 +33,7 @@ git checkout "$TAG"
 gh run download "$RUN" -n alpha-kms-release-manifest -D release
 git rev-parse HEAD   # equals: gh run view "$RUN" --json headSha --jq .headSha
 printf '%s\n' RECORDED_KEY_1 RECORDED_KEY_2 RECORDED_KEY_3 | sort |
-  diff - <(sort crates/alpha-channel/release-keys/prod.pub)   # the three keys of the record
+  diff - <(sort crates/alpha-channel/release-keys/prod.pub)   # the keys of the record; at the 1-of-1 start list RECORDED_KEY_1 only
 ```
 
 ## 2. The images
