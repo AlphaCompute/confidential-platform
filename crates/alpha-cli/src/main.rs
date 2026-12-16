@@ -591,6 +591,8 @@ async fn run(cli: Cli) -> Result<Value, Exit> {
             eprintln!("changes against the previous version:\n{changes}");
             if digest {
                 sign::validate(&artifact, &compose, &init_data)?;
+                alpha_channel::platform::count_signatures(&artifact, &keys)
+                    .map_err(|e| e.to_string())?;
                 let digest = artifact.digest().map_err(|e| e.to_string())?;
                 if let Some(path) = digest_out {
                     fs::write(&path, digest)
