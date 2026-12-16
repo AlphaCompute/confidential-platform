@@ -169,7 +169,8 @@ fn platform_document(
     let signed: SignedDocument = alpha_core::parse(text.as_bytes())
         .and_then(serde_json::from_value)
         .map_err(|e| format!("not a signed platform document: {e}"))?;
-    platform::verify(&signed, keys, now).map_err(|e| e.to_string())?;
+    let view = platform::verify(&signed, keys, now).map_err(|e| e.to_string())?;
+    platform::refuse_stale(&view.issued_at, now).map_err(|e| e.to_string())?;
     let doc: PlatformDocument =
         serde_json::from_value(signed.document).map_err(|e| format!("document: {e}"))?;
     if doc.version < min_version {

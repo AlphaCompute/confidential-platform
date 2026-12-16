@@ -204,6 +204,25 @@ pub fn verify(
     Ok(view)
 }
 
+pub const MAX_AGE_SECONDS: i64 = 180 * 24 * 60 * 60;
+
+/// A fresh install or browser has no version floor, so the CLI and the page refuse an old
+/// document, which could carry a weak TCB policy. `verify` does not call this: the KMS and the
+/// runtime take their clock from the host.
+///
+/// # Errors
+/// `issued_at` is not RFC 3339, or is more than [`MAX_AGE_SECONDS`] before `now`.
+pub fn refuse_stale(issued_at: &str, now: SystemTime) -> Result<(), Error> {
+    let issued_at =
+        DateTime::parse_from_rfc3339(issued_at).map_err(|e| refuse(&format!("issued_at: {e}")))?;
+    if unix_seconds(now)?.saturating_sub(issued_at.timestamp()) > MAX_AGE_SECONDS {
+        return Err(refuse(
+            "the document is too old (issued over 180 days ago): fetch the current one",
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
@@ -218,6 +237,22 @@ mod tests {
             "policy": { "tcb_statuses": ["UpToDate"], "tolerated_advisories": [] },
             "reference_values": [], "kms_ca_pem": "", "kms_revisions": []
         })
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test(unsupported = test)]
+    fn a_document_older_than_180_days_is_refused() {
+        let now = SystemTime::from(DateTime::from_timestamp(1_800_000_000, 0).unwrap());
+        let issued = |days: i64| {
+            DateTime::from_timestamp(1_800_000_000 - days * 86_400, 0)
+                .unwrap()
+                .to_rfc3339()
+        };
+        refuse_stale(&issued(179), now).unwrap();
+        let err = refuse_stale(&issued(181), now).unwrap_err().to_string();
+        assert!(
+            err.contains("too old") && err.contains("fetch the current one"),
+            "{err}"
+        );
     }
 
     #[wasm_bindgen_test::wasm_bindgen_test(unsupported = test)]
