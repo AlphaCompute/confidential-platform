@@ -294,7 +294,7 @@ mod tests {
     #[wasm_bindgen_test::wasm_bindgen_test(unsupported = test)]
     fn verify_checks_signature_key_and_issued_at() {
         let key = SigningKey::from_bytes(&[5u8; 32]);
-        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+        let now = SystemTime::UNIX_EPOCH + Duration::from_hours(500_000);
         let signed = sign(document(3, "2026-09-14T00:00:00Z"), &key).unwrap();
         assert_eq!(
             verify(&signed, &key.verifying_key().into(), now)
@@ -332,7 +332,7 @@ mod tests {
             2,
         )
         .unwrap();
-        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+        let now = SystemTime::UNIX_EPOCH + Duration::from_hours(500_000);
         let mut signed = sign(document(3, "2026-09-14T00:00:00Z"), &a).unwrap();
         let err = verify(&signed, &keys, now).unwrap_err();
         assert!(
@@ -409,7 +409,7 @@ mod tests {
     #[wasm_bindgen_test::wasm_bindgen_test(unsupported = test)]
     fn a_document_with_signer_and_catalog_key_exposes_them_in_the_view() {
         let key = SigningKey::from_bytes(&[5u8; 32]);
-        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+        let now = SystemTime::UNIX_EPOCH + Duration::from_hours(500_000);
         let mut d = document_with_signer_and_catalog_key();
         let signed = sign(d.clone(), &key).unwrap();
         let view = verify(&signed, &key.verifying_key().into(), now).unwrap();
@@ -449,7 +449,7 @@ mod tests {
     #[wasm_bindgen_test::wasm_bindgen_test(unsupported = test)]
     fn a_document_without_signer_or_catalog_key_has_neither_in_the_view() {
         let key = SigningKey::from_bytes(&[5u8; 32]);
-        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+        let now = SystemTime::UNIX_EPOCH + Duration::from_hours(500_000);
         let signed = sign(document(3, "2026-09-14T00:00:00Z"), &key).unwrap();
         let view = verify(&signed, &key.verifying_key().into(), now).unwrap();
         assert!(view.signer.is_none());
@@ -463,7 +463,7 @@ mod tests {
     #[wasm_bindgen_test::wasm_bindgen_test(unsupported = test)]
     fn a_signer_or_catalog_key_breaking_a_rule_is_refused_as_platform_signature() {
         let key = SigningKey::from_bytes(&[5u8; 32]);
-        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+        let now = SystemTime::UNIX_EPOCH + Duration::from_hours(500_000);
         for (section, field, bad) in [
             ("signer", "origins", json!([])),
             ("signer", "origins", json!(["https://sign.example/"])),

@@ -43,15 +43,15 @@ const LETS_ENCRYPT_CERT: &str = "https://acme-v02.api.letsencrypt.org/acme/cert/
 /// Lists the unexpired certificates for a name, oldest discovered first.
 const CT_SEARCH: &str = "https://api.certspotter.com/v1/issuances";
 const CT_PAGES: usize = 4;
-const LOOKUP_TIMEOUT: Duration = Duration::from_secs(60);
+const LOOKUP_TIMEOUT: Duration = Duration::from_mins(1);
 /// Let's Encrypt allows five failed validations per name and hour.
-const RETRY_AFTER: Duration = Duration::from_secs(15 * 60);
+const RETRY_AFTER: Duration = Duration::from_mins(15);
 /// The CA validates over the public path, which reaches a new pod only once its Service lists it.
 const ROUTABLE_AFTER: Duration = Duration::from_secs(30);
 /// A certificate already expired by the TD clock means a skewed clock; a new order would expire
 /// too. Let's Encrypt refills one duplicate per name every 34 hours, so wait two days and never
 /// order faster than the refill.
-const EXPIRED_BACKOFF: Duration = Duration::from_secs(48 * 60 * 60);
+const EXPIRED_BACKOFF: Duration = Duration::from_hours(48);
 // ponytail: one key per name and one account per App for as long as the label stays. A leaked
 // key or a key rotation means a new label version, and the certificates of the old key stay in
 // CT until they expire.
@@ -59,7 +59,7 @@ const CERT_KEY_LABEL: &[u8] = b"alphacompute-runtime/public-name-key/v1/";
 const ACCOUNT_KEY_LABEL: &[u8] = b"alphacompute-runtime/acme-account-key/v1";
 const POLL: RetryPolicy = RetryPolicy::new()
     .initial_delay(Duration::from_secs(1))
-    .timeout(Duration::from_secs(120));
+    .timeout(Duration::from_mins(2));
 
 /// `ALPHACOMPUTE_PUBLIC_NAME`; None when it is not set.
 pub fn parse_public_name(
@@ -501,7 +501,7 @@ mod tests {
         assert_eq!(renewal_delay(now + days(90), now), days(60));
         assert_eq!(renewal_delay(now - days(1), now), EXPIRED_BACKOFF);
         assert_eq!(
-            renewal_delay(now + Duration::from_secs(60), now),
+            renewal_delay(now + Duration::from_mins(1), now),
             RETRY_AFTER
         );
     }

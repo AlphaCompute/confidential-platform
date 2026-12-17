@@ -189,7 +189,7 @@ pub(crate) fn grant_at(
 /// `grant_at` issued now for fifteen minutes.
 pub(crate) fn grant(key: &Member, aud: &str, connections: &[Uuid]) -> String {
     let now = SystemTime::now();
-    grant_at(key, aud, connections, now, now + Duration::from_secs(900))
+    grant_at(key, aud, connections, now, now + Duration::from_mins(15))
 }
 
 /// What the stand-in expects of one provider's client and how its tokens look.
@@ -1208,9 +1208,9 @@ fn app_state(
         }),
         pool: pool.clone(),
         http: fake.client(),
-        tokens: Default::default(),
+        tokens: alpha_broker::proxy::TokenCache::default(),
         responder: parking_lot::RwLock::new(responder),
-        channels: Default::default(),
+        channels: alpha_broker::channel::Channels::default(),
     })
 }
 

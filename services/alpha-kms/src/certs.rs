@@ -19,7 +19,7 @@ use rustls::server::danger::ClientCertVerifier;
 
 use crate::error::ApiError;
 
-pub const LEAF_TTL: Duration = Duration::from_secs(3600);
+pub const LEAF_TTL: Duration = Duration::from_hours(1);
 /// A node's leaf also names the `kms` Service: a guest's data hub reaches the KMS by it and
 /// checks the name.
 const KMS_DNS_NAMES: [&str; 2] = ["kms.alpha-kms.svc", "kms.alpha-kms.svc.cluster.local"];
@@ -54,7 +54,7 @@ pub fn self_signed(key: &KeyPair, now: SystemTime) -> Result<Vec<u8>, ApiError> 
         Ia5String::try_from(KMS_SAN).map_err(|e| ApiError::internal(format!("san: {e}")))?,
     )];
     params.not_before = now.into();
-    params.not_after = later(now, Duration::from_secs(365 * 86400))?.into();
+    params.not_after = later(now, Duration::from_hours(8760))?.into();
     params.serial_number = Some(serial()?);
     Ok(params
         .self_signed(key)
@@ -72,7 +72,7 @@ pub fn new_ca(now: SystemTime) -> Result<(Vec<u8>, Vec<u8>), ApiError> {
     params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
     params.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign];
     params.not_before = now.into();
-    params.not_after = later(now, Duration::from_secs(20 * 365 * 86400))?.into();
+    params.not_after = later(now, Duration::from_hours(175_200))?.into();
     params.serial_number = Some(serial()?);
     let cert = params
         .self_signed(&key)
@@ -259,7 +259,7 @@ mod tests {
         );
         let verifier = ca_verifier(&ca_cert).unwrap();
         let chain = vec![CertificateDer::from(leaf.clone())];
-        let got = verify_to_ca(verifier.as_ref(), &chain, now + Duration::from_secs(60)).unwrap();
+        let got = verify_to_ca(verifier.as_ref(), &chain, now + Duration::from_mins(1)).unwrap();
         assert_eq!(got, sans);
         let id = parse_instance_sans(&got).unwrap();
         assert_eq!((id.org_id, id.app_id, id.compose_hash), (org, app, hash));

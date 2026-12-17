@@ -149,7 +149,7 @@ async fn run() -> Result<(), Error> {
         kms_endpoints,
         signer_url,
         oidc,
-        code_lookups: Default::default(),
+        code_lookups: alpha_control::Limiter::default(),
     });
 
     let bind = |port: u16| async move {

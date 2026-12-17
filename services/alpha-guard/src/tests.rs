@@ -23,7 +23,7 @@ impl Front {
         Self {
             status: StatusCode::OK,
             content: content.into(),
-            seen: Default::default(),
+            seen: Arc::default(),
         }
     }
 }

@@ -129,7 +129,7 @@ async fn an_invalid_grant_marks_a_figma_connection_dead() {
     let Some(h) = harness().await else { return };
     let (id, _) = h.connected_to("figma").await;
     h.fake.with(|f| {
-        f.refresh_reply = Some((StatusCode::BAD_REQUEST, json!({ "error": "invalid_grant" })))
+        f.refresh_reply = Some((StatusCode::BAD_REQUEST, json!({ "error": "invalid_grant" })));
     });
     let reply = h.proxy(&read(id, FILE)).await;
     assert_eq!(reply.status, StatusCode::CONFLICT);
@@ -146,7 +146,7 @@ async fn a_refresh_error_that_is_not_a_string_is_upstream_and_keeps_the_connecti
         f.refresh_reply = Some((
             StatusCode::BAD_REQUEST,
             json!({ "error": true, "message": "x" }),
-        ))
+        ));
     });
     let reply = h.proxy(&read(id, FILE)).await;
     assert_eq!(reply.status, StatusCode::BAD_GATEWAY);

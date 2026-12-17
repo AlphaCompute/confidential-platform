@@ -1,6 +1,6 @@
 //! The network openings a Kata Revision declares in `[data] "network.toml"`. A pod has none
 //! unless it lists them: each is one (direction, protocol, port, address range) with the reason
-//! the tenant gives. The deployer enforces them as the pod's only NetworkPolicy; the approver
+//! the tenant gives. The deployer enforces them as the pod's only `NetworkPolicy`; the approver
 //! signs them as part of the init-data. An opening may contain the non-public ranges (the deployer
 //! excludes them) but may not lie inside one.
 

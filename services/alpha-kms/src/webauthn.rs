@@ -1,5 +1,5 @@
 //! A passkey's signature is a WebAuthn assertion whose challenge is the signing digest, made by a
-//! P-256 key on an origin and rp_id the current platform document's `signer` names. Every refusal
+//! P-256 key on an origin and `rp_id` the current platform document's `signer` names. Every refusal
 //! is `signature_invalid` and names its rule; nothing here counts signatures or compares the
 //! client data with a template.
 

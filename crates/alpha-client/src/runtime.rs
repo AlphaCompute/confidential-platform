@@ -178,13 +178,13 @@ impl Default for RuntimeSocket {
     }
 }
 
-const REFRESH_INTERVAL: Duration = Duration::from_secs(300);
+const REFRESH_INTERVAL: Duration = Duration::from_mins(5);
 const RETRY_AFTER: Duration = Duration::from_secs(30);
 /// A call to the runtime, and through it to the KMS, that has not answered by now never will.
 const ATTEMPT_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long a service goes on with Secrets it could not re-read: a rotated or withdrawn one
 /// takes effect, or ends the service, by then.
-const GIVE_UP_AFTER: Duration = Duration::from_secs(600);
+const GIVE_UP_AFTER: Duration = Duration::from_mins(10);
 
 /// Keeps what a service holds current: every five minutes it takes the identity from the
 /// runtime, serves the renewed leaf from `cert`, and hands the identity to `rest`, which

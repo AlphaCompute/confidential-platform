@@ -1,4 +1,4 @@
-//! Appraisal of NVIDIA GPU evidence: the SPDM 1.1 GET_MEASUREMENTS exchange a confidential
+//! Appraisal of NVIDIA GPU evidence: the SPDM 1.1 `GET_MEASUREMENTS` exchange a confidential
 //! GPU signs with its device identity key, the certificate chain of that key, and our own
 //! reference values for its firmware.
 
@@ -52,7 +52,7 @@ pub use ocsp::OcspQuery;
 pub use rim::gpu_reference;
 
 /// One GPU's evidence as NVML hands it out: the request and signed response of SPDM
-/// GET_MEASUREMENTS, and the device certificate chain in PEM, leaf first.
+/// `GET_MEASUREMENTS`, and the device certificate chain in PEM, leaf first.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GpuEvidence {
@@ -167,7 +167,7 @@ pub fn appraise_kata_gpus(
     )
 }
 
-/// SPDM 1.1 GET_MEASUREMENTS, signature requested, all blocks.
+/// SPDM 1.1 `GET_MEASUREMENTS`, signature requested, all blocks.
 const REQUEST: [u8; 4] = [0x11, 0xe0, 0x01, 0xff];
 /// SPDM 1.1 MEASUREMENTS.
 const RESPONSE: [u8; 2] = [0x11, 0x60];
@@ -177,7 +177,7 @@ const SIGNATURE_LEN: usize = 96;
 const TCB_INFO_OID: &str = "2.23.133.5.4.1.1";
 /// The `FEATURE_FLAG` of protected-PCIe mode.
 const PROTECTED_PCIE: u16 = 2;
-/// The TCG DICE Composite Device Identifier a Hopper leaf carries its FWID in, instead of TcbInfo.
+/// The TCG DICE Composite Device Identifier a Hopper leaf carries its FWID in, instead of `TcbInfo`.
 const DEVICE_ID_OID: &str = "2.23.133.5.4.1";
 
 /// The NVIDIA opaque data types read by name.
@@ -664,7 +664,7 @@ fn p384_key(cert: &X509Certificate<'_>) -> Result<VerifyingKey, AppraisalError> 
 }
 
 /// The SHA-384 FWID of a Composite Device Identifier whose key is `spki`. On a Hopper that is
-/// the DeviceID key of the boot ROM certificate that signs the leaf, not the leaf's own key:
+/// the `DeviceID` key of the boot ROM certificate that signs the leaf, not the leaf's own key:
 /// `SEQUENCE { version INTEGER, SubjectPublicKeyInfo, fwid SEQUENCE { hashAlg OID, digest OCTET STRING } }`.
 fn device_id_fwid(value: &[u8], spki: &[u8]) -> Option<[u8; 48]> {
     let ([], id) = Any::from_der(value).ok()? else {
@@ -704,7 +704,7 @@ struct TcbInfo {
     insecure: bool,
 }
 
-/// The first FWID, when it is a SHA-384, and the operational flags of a TCG DICE TcbInfo:
+/// The first FWID, when it is a SHA-384, and the operational flags of a TCG DICE `TcbInfo`:
 /// `SEQUENCE { …, fwids [6] IMPLICIT SEQUENCE OF SEQUENCE { hashAlg OID, digest OCTET STRING },
 /// flags [7] IMPLICIT BIT STRING, … }`. `None` when it does not parse.
 fn tcb_info(value: &[u8]) -> Option<TcbInfo> {

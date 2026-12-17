@@ -102,7 +102,7 @@ async fn start_kms(
         alpha_client::tls::serve(listener, tls, app, async {
             let _ = stopped.await;
         })
-        .await
+        .await;
     });
     let identity = alpha_cli::node::NodeIdentity {
         runtime_spki: node.runtime_spki.clone(),
@@ -238,7 +238,7 @@ impl Api {
             release_keys: release.verifying_key().into(),
             kms_endpoints: kms.iter().map(|(url, _)| url.clone()).collect(),
             signer_url: "https://sign.example".into(),
-            code_lookups: Default::default(),
+            code_lookups: alpha_control::Limiter::default(),
             oidc: Oidc {
                 issuer: ISSUER.into(),
                 token_endpoint: format!("{base}/token"),

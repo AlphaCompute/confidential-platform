@@ -92,9 +92,9 @@ async fn run() -> Result<(), Error> {
         secrets: parking_lot::RwLock::new(read_secrets(runtime).await?),
         pool,
         http,
-        tokens: Default::default(),
+        tokens: alpha_broker::proxy::TokenCache::default(),
         responder: parking_lot::RwLock::new(channel::responder(identity)?),
-        channels: Default::default(),
+        channels: channel::Channels::default(),
     });
     let (app, metrics) = alpha_client::metrics::serve(router(Arc::clone(&state)))
         .await

@@ -199,7 +199,7 @@ async fn a_notion_refresh_without_expires_in_is_used_for_the_default_hour() {
     }
     assert_eq!(h.fake.with(|f| f.refreshes()), 1);
     let until = h.state.tokens.lock().get(&id).unwrap().1;
-    assert!(until > Instant::now() + Duration::from_secs(58 * 60));
+    assert!(until > Instant::now() + Duration::from_mins(58));
 }
 
 #[tokio::test]

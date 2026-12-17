@@ -149,7 +149,7 @@ impl Clients {
         Self {
             kms_ca,
             leaf,
-            cached: Default::default(),
+            cached: parking_lot::Mutex::default(),
         }
     }
 

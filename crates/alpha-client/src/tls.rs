@@ -78,7 +78,7 @@ pub enum Pin {
     Ca(CertificateDer<'static>),
     /// The chain ends at this CA and the leaf carries one of these Revisions.
     CaAndRevisions(CertificateDer<'static>, Vec<ComposeHash>),
-    /// As `CaAndRevisions`, and the leaf's SubjectPublicKeyInfo is exactly these bytes: the
+    /// As `CaAndRevisions`, and the leaf's `SubjectPublicKeyInfo` is exactly these bytes: the
     /// node whose evidence was appraised, not another behind the same name.
     CaRevisionsAndSpki(CertificateDer<'static>, Vec<ComposeHash>, Vec<u8>),
     /// The chain ends at this CA and the leaf is an App Instance's carrying one of these
@@ -87,7 +87,7 @@ pub enum Pin {
     /// The chain ends at a CA the server presents whose SPKI SHA-256 is these bytes, and the
     /// leaf carries one of these Revisions; an empty list matches nothing.
     CaSpkiAndRevisions([u8; 32], Vec<ComposeHash>),
-    /// The leaf's SubjectPublicKeyInfo is exactly these bytes.
+    /// The leaf's `SubjectPublicKeyInfo` is exactly these bytes.
     Spki(Vec<u8>),
 }
 
@@ -544,8 +544,8 @@ mod tests {
         let key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
         let mut params = CertificateParams::default();
         params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
-        params.not_before = (SystemTime::now() - Duration::from_secs(3600)).into();
-        params.not_after = (SystemTime::now() + Duration::from_secs(3600)).into();
+        params.not_before = (SystemTime::now() - Duration::from_hours(1)).into();
+        params.not_after = (SystemTime::now() + Duration::from_hours(1)).into();
         let cert = params.self_signed(&key).unwrap();
         (key, cert)
     }
@@ -562,8 +562,8 @@ mod tests {
         );
         params.subject_alt_names = vec![SanType::URI(Ia5String::try_from(san).unwrap())];
         params.serial_number = Some(SerialNumber::from(vec![serial]));
-        params.not_before = (SystemTime::now() - Duration::from_secs(3600)).into();
-        params.not_after = (SystemTime::now() + Duration::from_secs(3600)).into();
+        params.not_before = (SystemTime::now() - Duration::from_hours(1)).into();
+        params.not_after = (SystemTime::now() + Duration::from_hours(1)).into();
         let cert = params.signed_by(&leaf_key, &issuer).unwrap();
         RuntimeIdentity {
             app_id: AppId::mint(),
@@ -619,8 +619,8 @@ mod tests {
             .iter()
             .map(|s| SanType::URI(Ia5String::try_from(s.as_str()).unwrap()))
             .collect();
-        params.not_before = (SystemTime::now() - Duration::from_secs(3600)).into();
-        params.not_after = (SystemTime::now() + Duration::from_secs(3600)).into();
+        params.not_before = (SystemTime::now() - Duration::from_hours(1)).into();
+        params.not_after = (SystemTime::now() + Duration::from_hours(1)).into();
         let cert = params.signed_by(&leaf_key, &issuer).unwrap();
         identity.certificate_chain = format!("{}\n{}", cert.pem(), ca_cert.pem());
         identity.tls_private_key = Zeroizing::new(leaf_key.serialize_der());

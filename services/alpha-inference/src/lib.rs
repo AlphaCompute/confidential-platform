@@ -52,7 +52,7 @@ const COMPLETIONS_BODY_LIMIT: usize = 16 * 1024 * 1024;
 /// A completion's whole exchange, the streamed answer included, ends after this. Far above any
 /// caller's own deadline, so the front never cuts an answer a caller still waits for, yet it
 /// bounds a connection held by a server that stopped sending.
-pub const COMPLETION_TIMEOUT: Duration = Duration::from_secs(600);
+pub const COMPLETION_TIMEOUT: Duration = Duration::from_mins(10);
 
 /// The measured environment, read once at startup and never mutated.
 #[derive(Clone, Debug)]

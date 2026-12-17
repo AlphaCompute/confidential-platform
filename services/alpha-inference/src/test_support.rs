@@ -41,7 +41,7 @@ pub(crate) fn test_state(
             admin_bearer: zeroize::Zeroizing::new(ADMIN_BEARER.to_vec()),
         }),
         upstream,
-        own: Default::default(),
+        own: std::collections::BTreeMap::default(),
         // Never reached unless a test routes to an organization's model; those replace it.
         org_clients: crate::org_models::Clients::new(
             rustls::pki_types::CertificateDer::from(Vec::new()),
@@ -52,8 +52,8 @@ pub(crate) fn test_state(
             .connect_lazy("postgres://127.0.0.1:1/none")
             .unwrap(),
         keys_key: zeroize::Zeroizing::new([7; 32]),
-        usage_tasks: Default::default(),
-        app_slots: Default::default(),
+        usage_tasks: tokio_util::task::TaskTracker::default(),
+        app_slots: parking_lot::Mutex::default(),
     })
 }
 
@@ -104,7 +104,7 @@ pub(crate) async fn fresh_database() -> Option<sqlx::PgPool> {
 pub(crate) fn test_config(upstream_url: &str, models: &[&str]) -> crate::Config {
     crate::Config {
         models: models.iter().map(|s| (*s).to_string()).collect(),
-        own: Default::default(),
+        own: std::collections::BTreeMap::default(),
         external: Some(crate::External {
             upstream_url: upstream_url.to_string(),
             pccs_url: "https://pccs.example".to_string(),

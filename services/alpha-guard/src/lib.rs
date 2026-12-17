@@ -36,7 +36,7 @@ use zeroize::Zeroizing;
 
 /// JSON escaping can double the text; the text itself is bounded by `judge::CONTENT_LIMIT`.
 const BODY_LIMIT: usize = 4 * judge::CONTENT_LIMIT;
-const JUDGE_TIMEOUT: Duration = Duration::from_secs(60);
+const JUDGE_TIMEOUT: Duration = Duration::from_mins(1);
 
 /// The measured environment, read once at startup.
 #[derive(Clone, Debug)]

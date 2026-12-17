@@ -12,7 +12,7 @@ use tokio::sync::Mutex;
 
 use crate::{COMPLETION_TIMEOUT, Config, Error};
 
-const VERIFIED_TTL: Duration = Duration::from_secs(60);
+const VERIFIED_TTL: Duration = Duration::from_mins(1);
 const REPORT_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub(crate) type Clock = Arc<dyn Fn() -> SystemTime + Send + Sync>;
@@ -393,7 +393,7 @@ mod tests {
     #[test]
     fn check_report_fails_once_the_collateral_has_expired() {
         let (report, nonce, spki, collateral, policy, now) = golden_inputs();
-        let ten_years = Duration::from_secs(10 * 365 * 86400);
+        let ten_years = Duration::from_hours(87_600);
         assert_eq!(
             check_decoded(
                 &report,

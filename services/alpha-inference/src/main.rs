@@ -92,8 +92,8 @@ async fn run() -> Result<(), Error> {
         org_clients,
         pool,
         keys_key,
-        usage_tasks: Default::default(),
-        app_slots: Default::default(),
+        usage_tasks: tokio_util::task::TaskTracker::default(),
+        app_slots: parking_lot::Mutex::default(),
     });
     let (app, metrics) = alpha_client::metrics::serve(router(Arc::clone(&state)))
         .await

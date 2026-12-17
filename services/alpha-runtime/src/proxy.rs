@@ -275,7 +275,7 @@ impl Endpoint {
         let issuer = self.configs.public.as_ref().map(|(name, edge)| {
             let (edge, name, runtime) = (Arc::clone(edge), name.clone(), Arc::clone(&self.runtime));
             tokio::spawn(async move {
-                acme::issue_forever(edge, name, edge_tls_key(&runtime).await).await
+                acme::issue_forever(edge, name, edge_tls_key(&runtime).await).await;
             })
         });
         let mut open = JoinSet::new();

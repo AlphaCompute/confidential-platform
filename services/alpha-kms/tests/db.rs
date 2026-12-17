@@ -590,7 +590,7 @@ async fn control_routes_register_revoke_and_put() {
             "api-key",
             &[app],
             b"newer",
-            h.now() + Duration::from_secs(60),
+            h.now() + Duration::from_mins(1),
             &admin,
         )
         .await;
@@ -600,7 +600,7 @@ async fn control_routes_register_revoke_and_put() {
             "api-key",
             &[app],
             b"forged",
-            h.now() + Duration::from_secs(120),
+            h.now() + Duration::from_mins(2),
             &(admin.0, SigningKey::from_bytes(&[13u8; 32])),
         )
         .await;

@@ -282,7 +282,7 @@ pub(crate) async fn start_node_on(
         alpha_client::tls::serve(listener, tls::server_config(cert).unwrap(), app, async {
             let _ = rx.await;
         })
-        .await
+        .await;
     });
     (node, base, tx)
 }
@@ -776,7 +776,7 @@ impl Ca {
                 router,
                 std::future::pending::<()>(),
             )
-            .await
+            .await;
         });
         url
     }

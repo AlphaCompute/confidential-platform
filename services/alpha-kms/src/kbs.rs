@@ -33,7 +33,7 @@ use crate::instance::{appraise_revision, check_nonce, decode32, mint_nonce, unix
 use crate::keys::{Key32, hkdf, sha256_hex};
 use crate::{Node, later};
 
-const TOKEN_TTL: Duration = Duration::from_secs(300);
+const TOKEN_TTL: Duration = Duration::from_mins(5);
 const NONCE_LABEL: &[u8] = b"alphacompute-kms/kbs-nonce/v1";
 const TOKEN_LABEL: &[u8] = b"alphacompute-kms/kbs-token/v1";
 /// `{"alg":"HS256","typ":"JWT"}`
@@ -479,7 +479,7 @@ mod tests {
     #[test]
     fn a_token_verifies_under_its_root_until_it_expires() {
         let root = [1u8; 32];
-        let t0 = UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+        let t0 = UNIX_EPOCH + Duration::from_hours(500_000);
         let tee_pubkey: TeeKey = serde_json::from_value(
             json!({ "kty": "EC", "crv": "P-256", "alg": KEY_WRAP, "x": "eA", "y": "eQ" }),
         )
