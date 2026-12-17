@@ -57,8 +57,7 @@ js	comments	157
 korsai	accessor-beside-pub-field	1
 korsai	blocking-in-async	10
 korsai	bool-literal-argument	4
-korsai	detached-fallible-task	3
-korsai	error-source-erasure	10
+korsai	error-source-erasure	4
 korsai	field-leak	2
 korsai	inert-config-field	3
 korsai	panic-reachable-from-pub	19

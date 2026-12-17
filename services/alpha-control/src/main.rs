@@ -158,8 +158,7 @@ async fn run() -> Result<(), Error> {
             .map_err(|e| Error::internal(format!("bind :{port}: {e}")))
     };
     let probe_listener = bind(PROBE_PORT).await?;
-    let probe_router = probes(state.clone());
-    tokio::spawn(async move { axum::serve(probe_listener, probe_router).await });
+    let probes = serve_probes(probe_listener, probes(state.clone()));
 
     // ponytail: one replica. The challenge lives in this process, so the CA's validation can reach
     // a second replica that lacks it; the upgrade is one replica that orders and the others that
@@ -170,24 +169,37 @@ async fn run() -> Result<(), Error> {
         public_name.clone(),
         acme_key,
     ));
-    let mut tls = ServerConfig::builder_with_provider(alpha_client::tls::provider())
-        .with_protocol_versions(&[&rustls::version::TLS13])
-        .map_err(|e| Error::internal(format!("tls: {e}")))?
-        .with_no_client_auth()
-        .with_cert_resolver(Arc::new(Resolver {
-            name: public_name,
-            edge,
-        }));
-    tls.alpn_protocols = vec![b"http/1.1".to_vec(), ACME_TLS_ALPN.to_vec()];
+    let tls = edge_tls(public_name, edge)?;
 
-    let app = alpha_client::metrics::serve(router(state))
+    let (app, metrics) = alpha_client::metrics::serve(router(state))
         .await
         .map_err(|e| Error::internal(format!("metrics: {e}")))?;
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
         .map_err(|e| Error::internal(format!("sigterm: {e}")))?;
-    alpha_client::tls::serve(bind(PORT).await?, Arc::new(tls), app, async {
-        term.recv().await;
-    })
-    .await;
-    Ok(())
+    let public = bind(PORT).await?;
+    tokio::select! {
+        () = alpha_client::tls::serve(public, Arc::new(tls), app, async {
+            term.recv().await;
+        }) => Ok(()),
+        stopped = metrics => Err(Error::internal(format!("metrics: {stopped}"))),
+        error = probes => Err(error),
+    }
+}
+
+async fn serve_probes(listener: TcpListener, router: axum::Router) -> Error {
+    let stopped = axum::serve(listener, router)
+        .await
+        .err()
+        .unwrap_or_else(|| std::io::Error::other("probe server stopped"));
+    Error::internal(format!("probes: {stopped}"))
+}
+
+fn edge_tls(name: String, edge: Arc<Edge>) -> Result<ServerConfig, Error> {
+    let mut tls = ServerConfig::builder_with_provider(alpha_client::tls::provider())
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .map_err(|e| Error::internal(format!("tls: {e}")))?
+        .with_no_client_auth()
+        .with_cert_resolver(Arc::new(Resolver { name, edge }));
+    tls.alpn_protocols = vec![b"http/1.1".to_vec(), ACME_TLS_ALPN.to_vec()];
+    Ok(tls)
 }

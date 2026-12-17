@@ -55,7 +55,7 @@ async fn run() -> Result<Exit, Error> {
     let substrate = Substrate::detect(Path::new(alpha_tsm::DSTACK_SOCKET));
     let revision = match substrate {
         Substrate::Dstack => Some(RevisionText::Compose(
-            alpha_tsm::app_compose().map_err(|e| Error::Evidence(format!("app_compose: {e}")))?,
+            alpha_tsm::app_compose().map_err(Error::AppCompose)?,
         )),
         // In a Kata pod the KMS pins above come from the pod spec the host writes; the agent
         // policy in the init-data, which the KMS requires, refuses this container unless every

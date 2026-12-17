@@ -54,6 +54,21 @@ pub enum Error {
     /// A pin, a body or a reply that does not have the expected shape.
     #[error("{0}")]
     Invalid(String),
+    #[error("{what}: {source}")]
+    Context {
+        what: &'static str,
+        #[source]
+        source: Box<Error>,
+    },
+}
+
+impl Error {
+    pub(crate) fn context(what: &'static str) -> impl FnOnce(Error) -> Error {
+        move |source| Error::Context {
+            what,
+            source: Box::new(source),
+        }
+    }
 }
 
 impl From<alpha_channel::Error> for Error {
@@ -106,7 +121,7 @@ impl Error {
                 .find(|code| *code == e.code)
                 .unwrap_or("other"),
             Error::Connect(_) => "unreachable",
-            Error::Invalid(_) => "invalid",
+            Error::Invalid(_) | Error::Context { .. } => "invalid",
         }
     }
 }
@@ -403,9 +418,8 @@ impl TryFrom<JoinReply> for Joined {
     type Error = Error;
 
     fn try_from(reply: JoinReply) -> Result<Self, Error> {
-        let field = |name: &str, text: &str| {
-            decode(name, text).map_err(|e| Error::Invalid(format!("join reply: {e}")))
-        };
+        let field =
+            |name: &str, text: &str| decode(name, text).map_err(Error::context("join reply"));
         let tenant_kek_root = field("tenant_kek_root", &reply.tenant_kek_root)?
             .as_slice()
             .try_into()

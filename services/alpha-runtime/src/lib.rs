@@ -79,6 +79,10 @@ pub enum Error {
     Key(String),
     #[error("evidence: {0}")]
     Evidence(String),
+    #[error("evidence: app_compose: {0}")]
+    AppCompose(#[source] alpha_tsm::Error),
+    #[error("config: release keys: {0}")]
+    ReleaseKeys(#[source] alpha_channel::Error),
     #[error("kms: {0}")]
     Kms(#[from] alpha_client::Error),
     /// The KMS answered with a chain that is not ours or not under the pinned CA.
@@ -97,9 +101,9 @@ pub enum Error {
 impl Error {
     pub fn kind(&self) -> &'static str {
         match self {
-            Error::Config(_) => "config",
+            Error::Config(_) | Error::ReleaseKeys(_) => "config",
             Error::Key(_) => "key",
-            Error::Evidence(_) => "evidence",
+            Error::Evidence(_) | Error::AppCompose(_) => "evidence",
             Error::Kms(e) => e.kind(),
             Error::Certificate(_) => "certificate",
             Error::NotAttested => "not_attested",
@@ -329,8 +333,7 @@ impl KmsRevisions {
                             "ALPHACOMPUTE_PLATFORM_MIN_VERSION is not a version from 1".into(),
                         )
                     })?;
-                let keys = alpha_client::platform::release_keys()
-                    .map_err(|e| Error::Config(format!("release keys: {e}")))?;
+                let keys = alpha_client::platform::release_keys().map_err(Error::ReleaseKeys)?;
                 Ok(Self::Document {
                     url: url.to_owned(),
                     min_version,
