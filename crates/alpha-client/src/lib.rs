@@ -191,7 +191,7 @@ pub struct Ready {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Nonce {
+pub(crate) struct Nonce {
     pub nonce: String,
     pub expires_at: String,
 }
@@ -320,14 +320,14 @@ pub struct BootstrapBody {
 /// The reply as received; `payload` is typed only after its signature has been checked.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct BootstrapReply {
+pub(crate) struct BootstrapReply {
     pub payload: Value,
     pub signature: NodeSignature,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct NodeSignature {
+pub(crate) struct NodeSignature {
     pub algorithm: String,
     pub signature: String,
 }
@@ -381,7 +381,7 @@ pub struct JoinRequest {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct JoinReply {
+pub(crate) struct JoinReply {
     pub tenant_kek_root: String,
     pub ca_key: String,
     pub ca_cert: String,

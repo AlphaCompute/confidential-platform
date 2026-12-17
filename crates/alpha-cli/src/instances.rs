@@ -66,7 +66,7 @@ pub async fn wait_for_attestation(
 const SHROUD_REPLY_CAP: usize = 1 << 20;
 
 /// One shroud-go route; a reply outside 2xx is an error carrying shroud-go's body.
-pub async fn shroud_call(
+pub(crate) async fn shroud_call(
     shroud: &Shroud,
     method: Method,
     path: &str,

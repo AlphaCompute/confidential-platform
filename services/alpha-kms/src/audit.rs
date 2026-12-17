@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 /// One `audit_log` row; the caller decides the executor, so a row lands in the same
 /// transaction as the action it records.
-pub struct Audit<'a> {
+pub(crate) struct Audit<'a> {
     pub actor_kind: &'a str,
     pub actor: &'a str,
     pub action: &'a str,
@@ -18,7 +18,7 @@ pub struct Audit<'a> {
 
 impl<'a> Audit<'a> {
     #[must_use]
-    pub fn new(actor_kind: &'a str, actor: &'a str, action: &'a str) -> Self {
+    pub(crate) fn new(actor_kind: &'a str, actor: &'a str, action: &'a str) -> Self {
         Self {
             actor_kind,
             actor,
@@ -31,7 +31,7 @@ impl<'a> Audit<'a> {
         }
     }
 
-    pub async fn insert(self, exec: impl PgExecutor<'_>) -> sqlx::Result<()> {
+    pub(crate) async fn insert(self, exec: impl PgExecutor<'_>) -> sqlx::Result<()> {
         sqlx::query!(
             "insert into audit_log (actor_kind, actor, action, org_id, object, outcome, details, evidence_sha256)
              values ($1, $2, $3, $4, $5, $6, $7, $8)",
@@ -50,7 +50,7 @@ impl<'a> Audit<'a> {
     }
 }
 
-pub fn node<'a>(action: &'a str, outcome: &'a str, details: Value) -> Audit<'a> {
+pub(crate) fn node<'a>(action: &'a str, outcome: &'a str, details: Value) -> Audit<'a> {
     Audit {
         outcome,
         details,
@@ -59,7 +59,7 @@ pub fn node<'a>(action: &'a str, outcome: &'a str, details: Value) -> Audit<'a> 
 }
 
 #[must_use]
-pub fn outcome_of<T>(result: &Result<T, ApiError>) -> (&'static str, Value) {
+pub(crate) fn outcome_of<T>(result: &Result<T, ApiError>) -> (&'static str, Value) {
     match result {
         Ok(_) => ("ok", json!({})),
         Err(e) => (e.outcome(), e.details()),

@@ -10,7 +10,7 @@ use serde_json::json;
 use crate::error::ApiError;
 use crate::{Node, audit};
 
-pub const RELOAD_EVERY: Duration = Duration::from_secs(300);
+pub(crate) const RELOAD_EVERY: Duration = Duration::from_secs(300);
 
 use alpha_client::platform::SignedDocument;
 
@@ -44,7 +44,7 @@ pub async fn load_stored(node: &Node) -> Result<Option<Verified>, ApiError> {
 /// Applies a verified document: the row moves only to a higher version (with a
 /// `platform.reload` audit row), memory follows the row. The same version is accepted only with the
 /// same document; its signatures may differ.
-pub async fn apply(node: &Node, verified: Verified) -> Result<(), ApiError> {
+pub(crate) async fn apply(node: &Node, verified: Verified) -> Result<(), ApiError> {
     let version = i32::try_from(verified.document.version)
         .map_err(|_| ApiError::internal("platform document version overflows"))?;
     let mut tx = node.begin().await?;

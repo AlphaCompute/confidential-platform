@@ -35,7 +35,7 @@ impl NodeIdentity {
 /// remembered, the evidence appraises with the X-Wing key bound in `report_data`, the node's
 /// Revision is in `kms_revisions`, and the TLS server the evidence came from holds the attested
 /// runtime key.
-pub fn verify_node(
+pub(crate) fn verify_node(
     evidence: &NodeEvidence,
     nonce: &[u8; 32],
     server_spki: &[u8],
@@ -105,7 +105,7 @@ pub async fn attested_node(
     Ok((identity, client))
 }
 
-pub const SHARE_FORMAT: &str = "alphacompute-share/1";
+pub(crate) const SHARE_FORMAT: &str = "alphacompute-share/1";
 
 /// What a custodian keeps: their share sealed to their X-Wing key, the SPKI hash of the node
 /// that sealed it (the HPKE aad), and the highest platform-document version they have verified.
@@ -129,7 +129,7 @@ impl ShareFile {
         Ok(file)
     }
 
-    pub fn write(&self, path: &Path) -> Result<(), String> {
+    pub(crate) fn write(&self, path: &Path) -> Result<(), String> {
         let text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())? + "\n";
         fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))
     }

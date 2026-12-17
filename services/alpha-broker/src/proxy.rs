@@ -62,7 +62,11 @@ fn is_id(segment: &str) -> bool {
 
 /// Judged on the parsed URL, whose `.` and `..` segments are already resolved, so the path
 /// checked is the path sent. Method, host and path match one entry together.
-pub fn allowed(entries: &'static [Entry], method: &str, url: &Url) -> Option<&'static Entry> {
+pub(crate) fn allowed(
+    entries: &'static [Entry],
+    method: &str,
+    url: &Url,
+) -> Option<&'static Entry> {
     if url.scheme() != "https"
         || url.port().is_some()
         || !url.username().is_empty()
@@ -118,7 +122,7 @@ const MCP_METHODS: &[&str] = &[
 
 /// An MCP request the broker forwards: one JSON-RPC object, never a batch, whose method is on
 /// `MCP_METHODS` or is a `tools/call` of a tool named exactly on `tools`.
-pub fn mcp_call_allowed(tools: &[&str], body: Option<&Value>) -> bool {
+pub(crate) fn mcp_call_allowed(tools: &[&str], body: Option<&Value>) -> bool {
     let Some(Value::Object(request)) = body else {
         return false;
     };
@@ -232,7 +236,7 @@ struct ProxyRequest {
     headers: Option<BTreeMap<String, String>>,
 }
 
-pub async fn proxy(
+pub(crate) async fn proxy(
     State(state): State<Arc<AppState>>,
     instance: AuthedInstance,
     body: Bytes,
@@ -272,7 +276,7 @@ struct SignedWrite {
     headers: Option<BTreeMap<String, String>>,
 }
 
-pub async fn write(
+pub(crate) async fn write(
     State(state): State<Arc<AppState>>,
     _: AuthedCorpus,
     sealed: Sealed,
@@ -367,7 +371,7 @@ async fn forward(
 }
 
 /// The provider's answer, read whole.
-pub struct Relayed {
+pub(crate) struct Relayed {
     status: StatusCode,
     content_type: Option<HeaderValue>,
     body: Vec<u8>,

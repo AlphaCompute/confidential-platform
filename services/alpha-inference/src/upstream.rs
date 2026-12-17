@@ -15,11 +15,11 @@ use crate::{COMPLETION_TIMEOUT, Config, Error};
 const VERIFIED_TTL: Duration = Duration::from_secs(60);
 const REPORT_TIMEOUT: Duration = Duration::from_secs(10);
 
-pub type Clock = Arc<dyn Fn() -> SystemTime + Send + Sync>;
+pub(crate) type Clock = Arc<dyn Fn() -> SystemTime + Send + Sync>;
 
 /// Why a model failed the gateway check. Logged by code and model only — never the report body.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Reason {
+pub(crate) enum Reason {
     /// The report endpoint could not be reached at all (refused, timed out, or the OS RNG
     /// that mints the nonce is unavailable — no request can be sent without one).
     Fetch,
@@ -32,7 +32,7 @@ pub enum Reason {
 }
 
 impl Reason {
-    pub fn code(self) -> &'static str {
+    pub(crate) fn code(self) -> &'static str {
         match self {
             Reason::Fetch => "fetch",
             Reason::Status => "status",
@@ -59,7 +59,7 @@ struct Checked {
 
 /// One `Mutex` per model, built at startup: the single flight for that model's check.
 pub struct Upstream {
-    upstream_url: String,
+    url: String,
     pccs_url: String,
     policy: Policy,
     slots: HashMap<String, Mutex<Option<Checked>>>,
@@ -142,7 +142,7 @@ impl Upstream {
         Self::build(config, Arc::new(SystemTime::now), REPORT_TIMEOUT)
     }
 
-    pub fn build(
+    pub(crate) fn build(
         config: &Config,
         now: Clock,
         report_timeout: Duration,
@@ -155,7 +155,7 @@ impl Upstream {
             .map(|model| (model.clone(), Mutex::new(None)))
             .collect();
         Ok(Some(Self {
-            upstream_url: external.upstream_url.clone(),
+            url: external.upstream_url.clone(),
             pccs_url: external.pccs_url.clone(),
             policy: external.upstream_policy.clone(),
             slots,
@@ -164,12 +164,12 @@ impl Upstream {
         }))
     }
 
-    pub fn url(&self) -> &str {
-        &self.upstream_url
+    pub(crate) fn url(&self) -> &str {
+        &self.url
     }
 
     /// A client pinned to `model`'s attested key, rechecking when the last check is older than the TTL.
-    pub async fn verified(&self, model: &str) -> Result<reqwest::Client, Reason> {
+    pub(crate) async fn verified(&self, model: &str) -> Result<reqwest::Client, Reason> {
         let slot = self.slots.get(model).ok_or(Reason::Fetch)?;
         let mut guard = slot.lock().await;
         let now = (self.now)();
@@ -196,7 +196,7 @@ impl Upstream {
     }
 
     /// Drops the cached check so the next `verified` runs it again.
-    pub async fn forget(&self, model: &str) {
+    pub(crate) async fn forget(&self, model: &str) {
         if let Some(slot) = self.slots.get(model) {
             *slot.lock().await = None;
         }
@@ -208,7 +208,7 @@ impl Upstream {
 
         let response = self
             .report_client
-            .get(format!("{}/attestation/report", self.upstream_url))
+            .get(format!("{}/attestation/report", self.url))
             .query(&[
                 ("model", model),
                 ("nonce", hex::encode(nonce).as_str()),
@@ -258,11 +258,11 @@ impl Upstream {
     }
 
     /// Fetched without the provider key; any failure is an empty listing.
-    pub async fn list_models(&self) -> Vec<serde_json::Value> {
+    pub(crate) async fn list_models(&self) -> Vec<serde_json::Value> {
         let fetch = async {
             let response = self
                 .report_client
-                .get(format!("{}/models", self.upstream_url))
+                .get(format!("{}/models", self.url))
                 .send()
                 .await
                 .ok()?;

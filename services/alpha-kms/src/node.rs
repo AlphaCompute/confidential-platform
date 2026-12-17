@@ -31,11 +31,11 @@ fn runtime_spki_sha256(node: &Node) -> [u8; 32] {
 }
 
 #[derive(Deserialize)]
-pub struct NonceQuery {
+pub(crate) struct NonceQuery {
     pub nonce: String,
 }
 
-pub async fn evidence(
+pub(crate) async fn evidence(
     State(node): State<Arc<Node>>,
     Query(query): Query<NonceQuery>,
 ) -> Result<Json<NodeEvidence>, ApiError> {
@@ -52,7 +52,7 @@ pub async fn evidence(
 
 use alpha_client::{BootstrapBody, BootstrapRequest};
 
-pub async fn bootstrap(
+pub(crate) async fn bootstrap(
     State(node): State<Arc<Node>>,
     Body(request, _): Body<BootstrapRequest>,
 ) -> Result<Json<Value>, ApiError> {
@@ -192,7 +192,10 @@ async fn on_database(node: &Node) {
 }
 
 /// Unwraps both rows under `root`.
-pub async fn unwrap_intermediates(node: &Node, root: &[u8; 32]) -> Result<Intermediates, ApiError> {
+pub(crate) async fn unwrap_intermediates(
+    node: &Node,
+    root: &[u8; 32],
+) -> Result<Intermediates, ApiError> {
     let unwrap = |purpose: &str, wrapped: Option<Vec<u8>>| {
         wrapped
             .and_then(|w| aead_open(root, purpose.as_bytes(), &w))
@@ -220,7 +223,7 @@ pub async fn unwrap_intermediates(node: &Node, root: &[u8; 32]) -> Result<Interm
     })
 }
 
-pub async fn unseal(
+pub(crate) async fn unseal(
     State(node): State<Arc<Node>>,
     Body(request, _): Body<UnsealRequest>,
 ) -> Result<Json<Value>, ApiError> {
@@ -274,7 +277,7 @@ pub async fn unseal(
     Ok(Json(json!({ "sealed": false, "shares": 2 })))
 }
 
-pub async fn join(
+pub(crate) async fn join(
     State(node): State<Arc<Node>>,
     Extension(peer): Extension<PeerCerts>,
     Body(request, _): Body<JoinRequest>,

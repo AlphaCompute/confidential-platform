@@ -87,7 +87,7 @@ fn pem_blocks(chain: &str) -> Vec<String> {
 }
 
 /// `POST /channel`: a `ClientHello` in, a `ServerHello` out.
-pub async fn open(
+pub(crate) async fn open(
     State(state): State<Arc<AppState>>,
     _: AuthedCorpus,
     body: Bytes,
@@ -106,7 +106,7 @@ pub async fn open(
 }
 
 /// A request frame opened on the method and path it arrived on.
-pub struct Sealed {
+pub(crate) struct Sealed {
     channel: String,
     seq: u64,
     plaintext: Zeroizing<Vec<u8>>,
@@ -150,7 +150,7 @@ impl Sealed {
 
     /// `result` as one end frame, a refusal in the same envelope as a plaintext one. The HTTP
     /// status mirrors it for the relay's logs; the page reads only the sealed body.
-    pub fn reply(&self, state: &AppState, result: Result<Value, Error>) -> Response {
+    pub(crate) fn reply(&self, state: &AppState, result: Result<Value, Error>) -> Response {
         let (status, body) = match result {
             Ok(body) => (StatusCode::OK, body),
             Err(e) => e.envelope(),

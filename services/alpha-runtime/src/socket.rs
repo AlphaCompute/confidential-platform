@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 use crate::{Error, Runtime};
 
-pub fn router(runtime: Arc<Runtime>) -> Router {
+pub(crate) fn router(runtime: Arc<Runtime>) -> Router {
     Router::new()
         .route("/v1/identity", get(identity))
         .route("/v1/secrets/{name}", get(secret))
@@ -90,7 +90,7 @@ async fn key(
     runtime.key(&purpose).await.map(Json)
 }
 
-pub fn healthz_json(runtime: &Runtime) -> Value {
+pub(crate) fn healthz_json(runtime: &Runtime) -> Value {
     json!({
         "attested": runtime.attested().is_some(),
         "cert_not_after": runtime.last().map(|a| alpha_client::log::rfc3339(a.not_after)),

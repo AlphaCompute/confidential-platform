@@ -156,7 +156,7 @@ pub fn pem(der: &[u8]) -> String {
     pem::encode(&pem::Pem::new("CERTIFICATE", der))
 }
 
-pub fn ca_verifier(ca_cert_der: &[u8]) -> Result<Arc<dyn ClientCertVerifier>, ApiError> {
+pub(crate) fn ca_verifier(ca_cert_der: &[u8]) -> Result<Arc<dyn ClientCertVerifier>, ApiError> {
     let mut roots = RootCertStore::empty();
     roots
         .add(CertificateDer::from(ca_cert_der.to_vec()))
@@ -167,7 +167,7 @@ pub fn ca_verifier(ca_cert_der: &[u8]) -> Result<Arc<dyn ClientCertVerifier>, Ap
 }
 
 /// Verifies `chain` to `ca` at `now` and returns the leaf's URI SANs.
-pub fn verify_to_ca(
+pub(crate) fn verify_to_ca(
     verifier: &dyn ClientCertVerifier,
     chain: &[CertificateDer<'static>],
     now: SystemTime,
@@ -189,13 +189,13 @@ pub fn uri_sans(cert: &[u8]) -> Result<Vec<String>, ApiError> {
     alpha_client::tls::uri_sans(cert).map_err(|e| ApiError::new("cert_invalid", e.to_string()))
 }
 
-pub fn spki_of(cert: &[u8]) -> Result<Vec<u8>, ApiError> {
+pub(crate) fn spki_of(cert: &[u8]) -> Result<Vec<u8>, ApiError> {
     alpha_client::tls::spki_of(cert).map_err(|e| ApiError::new("cert_invalid", e.to_string()))
 }
 
 pub use alpha_client::tls::InstanceSans as InstanceIdentity;
 
-pub fn parse_instance_sans(sans: &[String]) -> Result<InstanceIdentity, ApiError> {
+pub(crate) fn parse_instance_sans(sans: &[String]) -> Result<InstanceIdentity, ApiError> {
     alpha_client::tls::parse_instance_sans(sans)
         .map_err(|e| ApiError::new("cert_invalid", e.to_string()))
 }

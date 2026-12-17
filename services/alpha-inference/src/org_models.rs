@@ -31,7 +31,7 @@ fn mac(
     crate::keys::mac(k, MAC_CONTEXT, &[&fields])
 }
 
-pub async fn put(
+pub(crate) async fn put(
     pool: &PgPool,
     k: &[u8; 32],
     org_id: Uuid,
@@ -66,7 +66,7 @@ pub async fn put(
 }
 
 /// True when the row existed.
-pub async fn delete(pool: &PgPool, org_id: Uuid, model: &str) -> Result<bool, Error> {
+pub(crate) async fn delete(pool: &PgPool, org_id: Uuid, model: &str) -> Result<bool, Error> {
     let done = sqlx::query("delete from model_servers where org_id = $1 and model = $2")
         .bind(org_id)
         .bind(model)
@@ -95,7 +95,7 @@ fn verified(k: &[u8; 32], org_id: Uuid, row: &Row) -> Result<Option<ModelServer>
     Ok(live.then_some(server))
 }
 
-pub async fn find(
+pub(crate) async fn find(
     pool: &PgPool,
     k: &[u8; 32],
     org_id: Uuid,
@@ -115,7 +115,7 @@ pub async fn find(
 }
 
 /// The models of the organization's rows whose MAC matches.
-pub async fn names(pool: &PgPool, k: &[u8; 32], org_id: Uuid) -> Result<Vec<String>, Error> {
+pub(crate) async fn names(pool: &PgPool, k: &[u8; 32], org_id: Uuid) -> Result<Vec<String>, Error> {
     let rows: Vec<Row> = sqlx::query_as(
         "select model, url, revisions, mac from model_servers where org_id = $1 order by model",
     )
@@ -153,7 +153,7 @@ impl Clients {
         }
     }
 
-    pub fn get(
+    pub(crate) fn get(
         &self,
         org_id: Uuid,
         model: &str,

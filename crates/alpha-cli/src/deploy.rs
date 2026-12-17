@@ -14,7 +14,7 @@ use crate::instances::{POLL, Shroud, shroud_call, wait_for_attestation};
 
 pub mod wrap;
 
-pub const RUNTIME_SERVICE: &str = "alpha-runtime";
+pub(crate) const RUNTIME_SERVICE: &str = "alpha-runtime";
 /// The App's Endpoint is the CVM's 443: the dstack gateway passes
 /// `<app id>-443s.<base>` through to it, and shroud-go builds the App's URL on
 /// that port. One service publishes it, or nothing answers there.
@@ -66,7 +66,7 @@ pub struct AppSpec {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Service {
+pub(crate) struct Service {
     pub image: String,
     /// The container port that serves the App's Endpoint, published as the
     /// CVM's 443. Exactly one service declares it.

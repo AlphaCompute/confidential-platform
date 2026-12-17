@@ -190,10 +190,10 @@ impl IntoResponse for Error {
     }
 }
 
-pub const SCOPES: [&str; 5] = ["apps:read", "apps:write", "deploy", "org:admin", "onboard"];
+pub(crate) const SCOPES: [&str; 5] = ["apps:read", "apps:write", "deploy", "org:admin", "onboard"];
 
 /// A new operational API key `alpha_<base32>` and the SHA-256 its row keeps.
-pub fn mint_token() -> Result<(String, [u8; 32]), Error> {
+pub(crate) fn mint_token() -> Result<(String, [u8; 32]), Error> {
     let secret = Zeroizing::new(alpha_crypto::random::<32>()?);
     let token = format!(
         "alpha_{}",
@@ -207,7 +207,7 @@ pub fn mint_token() -> Result<(String, [u8; 32]), Error> {
 
 /// An operational API key's row.
 #[derive(Debug, sqlx::FromRow)]
-pub struct Key {
+pub(crate) struct Key {
     pub id: Uuid,
     /// None for an onboarding key.
     pub org_id: Option<Uuid>,
@@ -218,7 +218,7 @@ pub struct Key {
 
 /// Who presented the bearer.
 #[derive(Debug)]
-pub enum Caller {
+pub(crate) enum Caller {
     Operator,
     Key(Key),
 }
@@ -231,12 +231,12 @@ impl Caller {
         }
     }
 
-    pub fn has(&self, scope: &str) -> bool {
+    pub(crate) fn has(&self, scope: &str) -> bool {
         matches!(self, Caller::Key(key) if key.scopes.iter().any(|s| s == scope))
     }
 
     /// The Organization of a key that holds `scope`; the operator never acts as one.
-    pub fn org(&self, scope: &str) -> Result<Uuid, Error> {
+    pub(crate) fn org(&self, scope: &str) -> Result<Uuid, Error> {
         match self {
             Caller::Key(Key {
                 org_id: Some(org), ..
@@ -277,7 +277,7 @@ impl FromRequestParts<Arc<AppState>> for Caller {
 }
 
 /// Every mutation writes its row in the mutation's own transaction.
-pub async fn audit(
+pub(crate) async fn audit(
     tx: &mut Transaction<'_, Postgres>,
     caller: &Caller,
     org_id: Uuid,

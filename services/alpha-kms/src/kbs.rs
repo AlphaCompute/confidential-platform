@@ -42,7 +42,7 @@ const KEY_WRAP: &str = "ECDH-ES+A256KW";
 
 /// An [`ApiError`] in the protocol's `ErrorInformation` form: the guest reads that body on a 401
 /// to fetch a new token, and fails on any other.
-pub struct KbsError(ApiError);
+pub(crate) struct KbsError(ApiError);
 
 impl From<ApiError> for KbsError {
     fn from(e: ApiError) -> Self {
@@ -62,12 +62,12 @@ fn nonce_key(tenant_kek_root: &[u8; 32]) -> Result<Key32, ApiError> {
 }
 
 #[derive(Deserialize)]
-pub struct AuthRequest {
+pub(crate) struct AuthRequest {
     version: String,
     tee: String,
 }
 
-pub async fn auth(
+pub(crate) async fn auth(
     State(node): State<Arc<Node>>,
     Body(request, _): Body<AuthRequest>,
 ) -> Result<Json<Value>, KbsError> {
@@ -85,7 +85,7 @@ pub async fn auth(
 /// A P-256 key as kbs-types writes it, the only kind the guest's default key wraps to.
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct TeeKey {
+pub(crate) struct TeeKey {
     kty: String,
     crv: String,
     alg: String,
@@ -117,26 +117,26 @@ impl TeeKey {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "kebab-case")]
-pub struct Attestation {
+pub(crate) struct Attestation {
     runtime_data: RuntimeData,
     tee_evidence: TeeEvidence,
 }
 
 #[derive(Deserialize)]
-pub struct RuntimeData {
+pub(crate) struct RuntimeData {
     nonce: String,
     #[serde(rename = "tee-pubkey")]
     tee_pubkey: Value,
 }
 
 #[derive(Deserialize)]
-pub struct TeeEvidence {
+pub(crate) struct TeeEvidence {
     primary_evidence: TdxEvidence,
     additional_evidence: String,
 }
 
 #[derive(Deserialize)]
-pub struct TdxEvidence {
+pub(crate) struct TdxEvidence {
     quote: String,
 }
 
@@ -240,7 +240,7 @@ async fn registry_credential(
     Ok((row.org_id.into(), row.app_id.into(), name))
 }
 
-pub async fn attest(
+pub(crate) async fn attest(
     State(node): State<Arc<Node>>,
     Body(request, _): Body<Attestation>,
 ) -> Result<Json<Value>, KbsError> {
@@ -308,7 +308,7 @@ async fn attest_inner(
     Ok((claims, token))
 }
 
-pub async fn resource(
+pub(crate) async fn resource(
     State(node): State<Arc<Node>>,
     Path((repository, kind, name)): Path<(String, String, String)>,
     headers: HeaderMap,

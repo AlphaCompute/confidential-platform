@@ -74,7 +74,7 @@ fn wrong_op(route: &str) -> Error {
     Error::Malformed(format!("the document is not a {route} request"))
 }
 
-pub async fn start(
+pub(crate) async fn start(
     State(state): State<Arc<AppState>>,
     _: AuthedCorpus,
     Path(provider): Path<String>,
@@ -117,7 +117,7 @@ pub async fn start(
 }
 
 /// Only the key that started a connect can finish it; any other consumes the state.
-pub async fn finish(
+pub(crate) async fn finish(
     State(state): State<Arc<AppState>>,
     _: AuthedCorpus,
     sealed: Sealed,
@@ -179,7 +179,11 @@ pub async fn finish(
     sealed.reply(&state, result)
 }
 
-pub async fn list(State(state): State<Arc<AppState>>, _: AuthedCorpus, sealed: Sealed) -> Response {
+pub(crate) async fn list(
+    State(state): State<Arc<AppState>>,
+    _: AuthedCorpus,
+    sealed: Sealed,
+) -> Response {
     let result = async {
         let (member, document) = verified(&sealed)?;
         let MemberDocument::Request(ConnectorRequest::List { .. }) = &document else {
@@ -194,7 +198,7 @@ pub async fn list(State(state): State<Arc<AppState>>, _: AuthedCorpus, sealed: S
 }
 
 /// Local revocation always happens; the provider's revoke is best effort.
-pub async fn disconnect(
+pub(crate) async fn disconnect(
     State(state): State<Arc<AppState>>,
     _: AuthedCorpus,
     Path(id): Path<String>,

@@ -7,7 +7,7 @@ use crate::error::ApiError;
 
 /// A JSON body and the value it was parsed from; refused as `malformed` when it does not parse,
 /// repeats a key at any depth, or does not fit `T`. Unknown fields are the type's business.
-pub struct Body<T>(pub T, pub Value);
+pub(crate) struct Body<T>(pub T, pub Value);
 
 impl<S: Send + Sync, T: DeserializeOwned> FromRequest<S> for Body<T> {
     type Rejection = ApiError;

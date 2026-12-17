@@ -273,7 +273,7 @@ impl ServerCertVerifier for PinnedServer {
 
 /// The ALPN protocol id a client offers to get an Endpoint's Instance leaf: an Endpoint with a
 /// public name serves its browser-trusted certificate to every other client.
-pub const INSTANCE_ALPN: &[u8] = b"alphacompute-instance/1";
+pub(crate) const INSTANCE_ALPN: &[u8] = b"alphacompute-instance/1";
 
 /// `time` is the clock certificate validity is judged by; `main` passes
 /// `rustls::time_provider::DefaultTimeProvider`, a test can pin it to a capture.
@@ -300,7 +300,7 @@ pub fn client_config(
 
 /// As [`client_config`], presenting whatever `cert` resolves at each handshake, so a renewed
 /// Instance leaf reaches a client built before the renewal.
-pub fn renewing_client_config(
+pub(crate) fn renewing_client_config(
     pin: Pin,
     cert: Arc<dyn ResolvesClientCert>,
     time: Arc<dyn TimeProvider>,
@@ -370,7 +370,7 @@ impl InstanceCert {
 
     /// # Errors
     /// Fails when the chain or key does not parse.
-    pub fn replace(&self, identity: &RuntimeIdentity) -> Result<(), Error> {
+    pub(crate) fn replace(&self, identity: &RuntimeIdentity) -> Result<(), Error> {
         let certified = certified_key(identity)?;
         *self.0.write() = certified;
         Ok(())

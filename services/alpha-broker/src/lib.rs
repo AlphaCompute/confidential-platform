@@ -69,14 +69,14 @@ impl Config {
         })
     }
 
-    pub fn client_id(&self, provider: &Provider) -> Result<&str, Error> {
+    pub(crate) fn client_id(&self, provider: &Provider) -> Result<&str, Error> {
         self.client_ids
             .get(provider.name)
             .map(String::as_str)
             .ok_or_else(|| Error::internal(format!("no client id for {}", provider.name)))
     }
 
-    pub fn redirect_uri(&self, provider: &Provider) -> String {
+    pub(crate) fn redirect_uri(&self, provider: &Provider) -> String {
         format!("{}/{}/callback", self.redirect_base, provider.name)
     }
 }
@@ -102,7 +102,10 @@ pub struct AppState {
 
 impl AppState {
     /// The provider's client id and a copy of its client secret, if its row uses one.
-    pub fn client(&self, provider: &Provider) -> Result<(&str, Option<Zeroizing<String>>), Error> {
+    pub(crate) fn client(
+        &self,
+        provider: &Provider,
+    ) -> Result<(&str, Option<Zeroizing<String>>), Error> {
         let secret = self
             .secrets
             .read()
@@ -205,7 +208,7 @@ impl Error {
     }
 
     /// The status and `{"error":{"code","message"}}` body, plaintext or sealed alike.
-    pub fn envelope(&self) -> (StatusCode, serde_json::Value) {
+    pub(crate) fn envelope(&self) -> (StatusCode, serde_json::Value) {
         let (status, code) = self.parts();
         let message = match self {
             Error::Internal(_) => {
@@ -248,7 +251,7 @@ fn bearer(parts: &Parts, expected: &[u8]) -> Result<(), Error> {
 
 /// The tenant backend's connect bearer, extracted before any handler runs. It admits the relay
 /// and authorises nothing on a member's behalf.
-pub struct AuthedCorpus;
+pub(crate) struct AuthedCorpus;
 
 impl FromRequestParts<Arc<AppState>> for AuthedCorpus {
     type Rejection = Error;
@@ -264,7 +267,7 @@ impl FromRequestParts<Arc<AppState>> for AuthedCorpus {
 /// An Instance's leaf, already chained to the KMS CA in the handshake, and the SHA-256 label of
 /// its SPKI, which a grant must name as its `aud`. A KMS node's leaf chains to the same CA but does
 /// not carry an Instance's SANs.
-pub struct AuthedInstance {
+pub(crate) struct AuthedInstance {
     pub aud: String,
 }
 

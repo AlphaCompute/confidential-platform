@@ -21,7 +21,7 @@ pub async fn migrate(pool: &PgPool) -> Result<(), sqlx::migrate::MigrateError> {
     sqlx::migrate!("./migrations").run(pool).await
 }
 
-pub async fn purge_expired(pool: &PgPool) -> Result<(), Error> {
+pub(crate) async fn purge_expired(pool: &PgPool) -> Result<(), Error> {
     sqlx::query("delete from pending_connects where exp < now()")
         .execute(pool)
         .await?;
@@ -33,7 +33,7 @@ pub async fn purge_expired(pool: &PgPool) -> Result<(), Error> {
 
 /// Records a signed request's nonce; false when it was recorded before. It is kept for two
 /// minutes, past the last moment its document is fresh even with `issued_at` a minute ahead.
-pub async fn use_nonce(pool: &PgPool, nonce: &[u8]) -> Result<bool, Error> {
+pub(crate) async fn use_nonce(pool: &PgPool, nonce: &[u8]) -> Result<bool, Error> {
     let inserted: Option<bool> = sqlx::query_scalar(
         "insert into member_nonces (nonce, exp) values ($1, now() + interval '2 minutes')
          on conflict do nothing
@@ -45,7 +45,7 @@ pub async fn use_nonce(pool: &PgPool, nonce: &[u8]) -> Result<bool, Error> {
     Ok(inserted.is_some())
 }
 
-pub async fn insert_pending(
+pub(crate) async fn insert_pending(
     pool: &PgPool,
     state: &str,
     member: &[u8],
@@ -66,7 +66,7 @@ pub async fn insert_pending(
 }
 
 #[derive(sqlx::FromRow)]
-pub struct Pending {
+pub(crate) struct Pending {
     pub member: Vec<u8>,
     pub provider: String,
     pub enc_pkce_verifier: Vec<u8>,
@@ -74,7 +74,7 @@ pub struct Pending {
 }
 
 /// Consumes the state whatever it turns out to be, so a state is never used twice.
-pub async fn take_pending(pool: &PgPool, state: &str) -> Result<Option<Pending>, Error> {
+pub(crate) async fn take_pending(pool: &PgPool, state: &str) -> Result<Option<Pending>, Error> {
     Ok(sqlx::query_as(
         "delete from pending_connects where state = $1
          returning member_key as member, provider, enc_pkce_verifier, exp > now() as live",
@@ -87,7 +87,7 @@ pub async fn take_pending(pool: &PgPool, state: &str) -> Result<Option<Pending>,
 /// A member connecting the same account again keeps the connection's id, so a chat that
 /// already holds it keeps working; the token is re-sealed, the email refreshed and the dead
 /// mark cleared.
-pub async fn save_connection(
+pub(crate) async fn save_connection(
     pool: &PgPool,
     key: &[u8; 32],
     member: &[u8],
@@ -144,14 +144,17 @@ pub async fn save_connection(
 }
 
 #[derive(Serialize, sqlx::FromRow)]
-pub struct Connection {
+pub(crate) struct Connection {
     pub id: Uuid,
     pub provider: String,
     pub account: String,
     pub dead: bool,
 }
 
-pub async fn list_connections(pool: &PgPool, member: &[u8]) -> Result<Vec<Connection>, Error> {
+pub(crate) async fn list_connections(
+    pool: &PgPool,
+    member: &[u8],
+) -> Result<Vec<Connection>, Error> {
     Ok(sqlx::query_as(
         "select id, provider, account, dead_at is not null as dead from connections
          where member_key = $1 and revoked_at is null
@@ -166,7 +169,7 @@ pub async fn list_connections(pool: &PgPool, member: &[u8]) -> Result<Vec<Connec
 /// held, so the caller can revoke at the provider too.
 /// Also answers whether another live connection holds the same provider account: revoking at
 /// the provider ends every token it issued to this client for that account, theirs included.
-pub async fn revoke_connection(
+pub(crate) async fn revoke_connection(
     pool: &PgPool,
     id: Uuid,
     member: &[u8],
@@ -207,7 +210,7 @@ pub async fn revoke_connection(
     Ok(revoked)
 }
 
-pub async fn load_connection(
+pub(crate) async fn load_connection(
     pool: &PgPool,
     id: Uuid,
     member: &[u8],
@@ -223,7 +226,10 @@ pub async fn load_connection(
 }
 
 /// The member key of each listed connection that is live; a missing id is revoked or unknown.
-pub async fn load_grant_keys(pool: &PgPool, ids: &[Uuid]) -> Result<Vec<(Uuid, Vec<u8>)>, Error> {
+pub(crate) async fn load_grant_keys(
+    pool: &PgPool,
+    ids: &[Uuid],
+) -> Result<Vec<(Uuid, Vec<u8>)>, Error> {
     Ok(sqlx::query_as(
         "select id, member_key from connections where id = any($1) and revoked_at is null",
     )
@@ -234,7 +240,10 @@ pub async fn load_grant_keys(pool: &PgPool, ids: &[Uuid]) -> Result<Vec<(Uuid, V
 
 /// Locks a live connection's row until `tx` ends, so one refresh at a time uses its token: a
 /// provider that rotates refresh tokens refuses the old one once the new one is issued.
-pub async fn lock_token(tx: &mut sqlx::PgConnection, id: Uuid) -> Result<Option<Vec<u8>>, Error> {
+pub(crate) async fn lock_token(
+    tx: &mut sqlx::PgConnection,
+    id: Uuid,
+) -> Result<Option<Vec<u8>>, Error> {
     Ok(sqlx::query_scalar(
         "select enc_refresh_token from connections
          where id = $1 and revoked_at is null
@@ -245,7 +254,7 @@ pub async fn lock_token(tx: &mut sqlx::PgConnection, id: Uuid) -> Result<Option<
     .await?)
 }
 
-pub async fn mark_dead(tx: &mut sqlx::PgConnection, id: Uuid) -> Result<(), Error> {
+pub(crate) async fn mark_dead(tx: &mut sqlx::PgConnection, id: Uuid) -> Result<(), Error> {
     sqlx::query("update connections set dead_at = now() where id = $1")
         .bind(id)
         .execute(tx)
@@ -253,7 +262,7 @@ pub async fn mark_dead(tx: &mut sqlx::PgConnection, id: Uuid) -> Result<(), Erro
     Ok(())
 }
 
-pub async fn replace_refresh_token(
+pub(crate) async fn replace_refresh_token(
     tx: &mut sqlx::PgConnection,
     id: Uuid,
     sealed: &[u8],

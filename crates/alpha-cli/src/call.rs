@@ -27,7 +27,7 @@ pub enum Route {
 }
 
 impl Route {
-    pub fn context(self) -> &'static str {
+    pub(crate) fn context(self) -> &'static str {
         match self {
             Self::RegisterRevision => context::REVISION,
             Self::RevokeRevision | Self::DeleteSecret | Self::RevokeKey => context::CONTROL,

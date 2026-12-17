@@ -99,7 +99,7 @@ impl Error {
     }
 }
 
-pub const ECDSA_P256: &str = "ecdsa-p256";
+pub(crate) const ECDSA_P256: &str = "ecdsa-p256";
 
 pub use alpha_core::NamedSignature;
 

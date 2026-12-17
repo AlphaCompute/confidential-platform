@@ -203,7 +203,7 @@ pub const DROPBOX: Provider = Provider {
 /// message the member sees. Slack refuses a refresh without the client secret even when the
 /// code was exchanged with PKCE, so the secret goes on both. Every Slack failure is HTTP 200
 /// with `ok: false`; the exchange's user token sits under `authed_user`.
-pub const SLACK: Provider = Provider {
+pub(crate) const SLACK: Provider = Provider {
     name: "slack",
     authorization: "https://slack.com/oauth/v2/authorize",
     token: "https://slack.com/api/oauth.v2.access",
@@ -238,7 +238,7 @@ pub const SLACK: Provider = Provider {
 
 /// `current_user:read` names the account; `file_metadata:read` and `folders:read` reach the team
 /// folders a member browses before opening a file. Nothing reached writes.
-pub const FIGMA: Provider = Provider {
+pub(crate) const FIGMA: Provider = Provider {
     name: "figma",
     authorization: "https://www.figma.com/oauth",
     token: "https://api.figma.com/v1/oauth/token",
@@ -297,7 +297,7 @@ pub const HUBSPOT_READ_TOOLS: &[&str] = &[
 /// HubSpot's MCP server offers no scope choice (the member picks a preset at consent), and its
 /// scopes include writes, so the tool list is the only fence. Its introspection names no
 /// account, so `get_user_details` does: the hub (`accountId`) and the user within it.
-pub const HUBSPOT: Provider = Provider {
+pub(crate) const HUBSPOT: Provider = Provider {
     name: "hubspot",
     authorization: "https://mcp.hubspot.com/oauth/authorize/user",
     token: "https://mcp.hubspot.com/oauth/v3/token",
@@ -346,7 +346,7 @@ pub const NOTION_READ_TOOLS: &[&str] = &[
 /// Notion's hosted MCP server, not its REST API: the REST OAuth has no PKCE, so whoever held
 /// the client secret could redeem a member's code. Here Corpus is a public client registered
 /// once per redirect URI, and no secret exists. Every reply is server-sent events.
-pub const NOTION: Provider = Provider {
+pub(crate) const NOTION: Provider = Provider {
     name: "notion",
     authorization: "https://mcp.notion.com/authorize",
     token: "https://mcp.notion.com/token",
@@ -373,7 +373,7 @@ pub const NOTION: Provider = Provider {
 
 pub const PROVIDERS: [&Provider; 6] = [&GOOGLE, &DROPBOX, &SLACK, &FIGMA, &HUBSPOT, &NOTION];
 
-pub fn provider(name: &str) -> Option<&'static Provider> {
+pub(crate) fn provider(name: &str) -> Option<&'static Provider> {
     PROVIDERS.into_iter().find(|p| p.name == name)
 }
 
@@ -383,13 +383,13 @@ pub fn challenge(verifier: &str) -> String {
 
 /// A verifier of 32 random bytes, base64url without padding (43 characters), and its S256
 /// challenge.
-pub fn pkce() -> Result<(Zeroizing<String>, String), Error> {
+pub(crate) fn pkce() -> Result<(Zeroizing<String>, String), Error> {
     let verifier = Zeroizing::new(BASE64_URL_SAFE_NO_PAD.encode(alpha_crypto::random::<32>()?));
     let challenge = challenge(&verifier);
     Ok((verifier, challenge))
 }
 
-pub fn authorization_url(
+pub(crate) fn authorization_url(
     provider: &Provider,
     client_id: &str,
     redirect_uri: &str,
@@ -417,7 +417,7 @@ pub fn authorization_url(
     .map(String::from)
     .map_err(|e| Error::internal(format!("authorization url: {e}")))
 }
-pub struct Tokens {
+pub(crate) struct Tokens {
     pub access_token: Zeroizing<String>,
     pub refresh_token: Zeroizing<String>,
     pub scope: String,
@@ -456,7 +456,7 @@ fn token_request<'a>(
     Some(request.form(&form))
 }
 
-pub async fn exchange(
+pub(crate) async fn exchange(
     http: &reqwest::Client,
     provider: &Provider,
     client_id: &str,
@@ -499,14 +499,14 @@ pub async fn exchange(
     })
 }
 
-pub struct Refreshed {
+pub(crate) struct Refreshed {
     pub access_token: Zeroizing<String>,
     pub expires_in: Option<u64>,
     /// Present only when the provider rotated the refresh token.
     pub refresh_token: Option<Zeroizing<String>>,
 }
 
-pub enum RefreshError {
+pub(crate) enum RefreshError {
     /// The provider will never accept this refresh token again; the member must reconnect.
     Dead,
     Other(&'static str),
@@ -514,7 +514,7 @@ pub enum RefreshError {
 
 /// The provider's `error` is checked against the row's dead codes whatever the HTTP status:
 /// some providers answer every failure with 200.
-pub async fn refresh(
+pub(crate) async fn refresh(
     http: &reqwest::Client,
     provider: &Provider,
     client_id: &str,
@@ -568,7 +568,7 @@ pub async fn refresh(
 /// The provider's stable subject identifies the account; the email is only what the member
 /// sees, and it can be renamed or given to another account.
 #[derive(Deserialize)]
-pub struct Account {
+pub(crate) struct Account {
     #[serde(rename = "sub", alias = "account_id", alias = "id")]
     pub subject: String,
     pub email: String,
@@ -588,7 +588,7 @@ enum AccountReply {
     },
 }
 
-pub async fn account(
+pub(crate) async fn account(
     http: &reqwest::Client,
     provider: &Provider,
     access_token: &str,
@@ -656,7 +656,7 @@ pub async fn account(
 }
 
 /// An MCP server needs both content types in `Accept`; the broker sets it, never the caller.
-pub fn with_mcp_accept(
+pub(crate) fn with_mcp_accept(
     request: reqwest::RequestBuilder,
     provider: &Provider,
 ) -> reqwest::RequestBuilder {
@@ -688,7 +688,7 @@ fn tool_content(reply: &str) -> Option<Value> {
 }
 
 /// Best effort: the caller revokes locally whatever the provider answers.
-pub async fn revoke(
+pub(crate) async fn revoke(
     http: &reqwest::Client,
     provider: &Provider,
     client_id: &str,

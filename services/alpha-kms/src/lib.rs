@@ -274,12 +274,12 @@ impl Node {
         }
     }
 
-    pub fn is_kata(&self) -> bool {
+    pub(crate) fn is_kata(&self) -> bool {
         self.config.substrate == alpha_tsm::Substrate::Kata
     }
 
     /// A sealed Kata node has no database credential yet.
-    pub fn has_database(&self) -> bool {
+    pub(crate) fn has_database(&self) -> bool {
         !self.is_kata() || !self.is_sealed()
     }
 
@@ -287,13 +287,13 @@ impl Node {
         self.database_password.read().clone()
     }
 
-    pub fn use_database_password(&self, password: Zeroizing<String>) {
+    pub(crate) fn use_database_password(&self, password: Zeroizing<String>) {
         let options = (*self.pool.connect_options()).clone().password(&password);
         self.pool.set_connect_options(options);
         *self.database_password.write() = Some(password);
     }
 
-    pub fn evidence(&self, report_data: &[u8; 64]) -> Result<InstanceEvidence, ApiError> {
+    pub(crate) fn evidence(&self, report_data: &[u8; 64]) -> Result<InstanceEvidence, ApiError> {
         alpha_tsm::evidence(self.config.substrate, report_data)
             .map_err(|e| ApiError::internal(format!("evidence: {e}")))
     }
@@ -322,7 +322,7 @@ impl Node {
     }
 
     /// Enters the serving phase: intermediates in memory and a leaf from `ca` on the listener.
-    pub fn start_serving(&self, keys: Intermediates) -> Result<(), ApiError> {
+    pub(crate) fn start_serving(&self, keys: Intermediates) -> Result<(), ApiError> {
         self.issue_own_leaf(&keys)?;
         *self.phase.write() = Phase::Serving(Arc::new(keys));
         Ok(())
@@ -416,7 +416,7 @@ async fn ready(State(node): State<Arc<Node>>) -> Response {
     axum::Json(serde_json::json!({ "sealed": false })).into_response()
 }
 
-pub fn later(now: SystemTime, by: std::time::Duration) -> Result<SystemTime, ApiError> {
+pub(crate) fn later(now: SystemTime, by: std::time::Duration) -> Result<SystemTime, ApiError> {
     now.checked_add(by)
         .ok_or_else(|| ApiError::internal("time overflows the clock"))
 }

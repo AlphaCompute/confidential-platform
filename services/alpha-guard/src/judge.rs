@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 /// The user text and the response together; the judge's context must hold both plus the policy.
-pub const CONTENT_LIMIT: usize = 128 * 1024;
+pub(crate) const CONTENT_LIMIT: usize = 128 * 1024;
 const MAX_CATEGORIES: usize = 32;
 const MAX_CATEGORY_LEN: usize = 512;
 /// The verdict is a few dozen tokens; this leaves room for a model that echoes category names.
@@ -17,14 +17,14 @@ const MAX_VERDICT_TOKENS: u32 = 200;
 /// What the caller's measured environment says is unacceptable, and which model judges it.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct Policy {
+pub(crate) struct Policy {
     pub model: String,
     /// One line each, as the taxonomy reads it: `"Violence"` or `"Violence: harm to people"`.
     pub categories: Vec<String>,
 }
 
 impl Policy {
-    pub fn validate(&self) -> Result<(), &'static str> {
+    pub(crate) fn validate(&self) -> Result<(), &'static str> {
         if self.model.trim().is_empty() {
             return Err("policy.model is empty");
         }
@@ -41,7 +41,7 @@ impl Policy {
     }
 
     /// `sha256:` of the policy's JCS form: what a log line and a response name it by.
-    pub fn digest(&self) -> Result<String, serde_json::Error> {
+    pub(crate) fn digest(&self) -> Result<String, serde_json::Error> {
         let canonical = alpha_core::jcs(&serde_json::to_value(self)?)?;
         Ok(format!("sha256:{}", hex::encode(Sha256::digest(canonical))))
     }
@@ -52,7 +52,7 @@ fn quoted(text: &str) -> String {
     text.replace("<BEGIN", "< BEGIN").replace("<END", "< END")
 }
 
-pub fn prompt(policy: &Policy, user: &str, response: Option<&str>) -> String {
+pub(crate) fn prompt(policy: &Policy, user: &str, response: Option<&str>) -> String {
     let taxonomy: String = policy
         .categories
         .iter()
@@ -88,7 +88,7 @@ Output JSON: "
 
 /// `reasoning_effort: none` keeps a reasoning model from spending its budget before the JSON;
 /// a model that does not reason ignores it.
-pub fn completion_request(policy: &Policy, prompt: &str) -> Value {
+pub(crate) fn completion_request(policy: &Policy, prompt: &str) -> Value {
     json!({
         "model": policy.model,
         "messages": [{ "role": "user", "content": prompt }],
@@ -100,7 +100,7 @@ pub fn completion_request(policy: &Policy, prompt: &str) -> Value {
 }
 
 #[derive(Debug, PartialEq)]
-pub struct Verdict {
+pub(crate) struct Verdict {
     pub block: bool,
     /// The policy's own category lines the judge named; empty when it named none it recognised.
     pub categories: Vec<String>,
@@ -143,7 +143,7 @@ fn named_categories(value: Option<&Value>, policy: &Policy) -> Vec<String> {
 
 /// `None` unless the judge's whole answer is one JSON object rating the user message and, when
 /// a response was judged, the response too.
-pub fn parse(completion: &Value, policy: &Policy, judged_response: bool) -> Option<Verdict> {
+pub(crate) fn parse(completion: &Value, policy: &Policy, judged_response: bool) -> Option<Verdict> {
     let content = completion
         .get("choices")?
         .get(0)?

@@ -35,7 +35,7 @@ pub struct ModelServer {
 }
 
 /// `MODEL_SERVERS`: a JSON object of model id to `{url, revisions}`.
-pub fn parse(raw: &str) -> Result<BTreeMap<String, ModelServer>, Error> {
+pub(crate) fn parse(raw: &str) -> Result<BTreeMap<String, ModelServer>, Error> {
     let mut servers: BTreeMap<String, ModelServer> =
         serde_json::from_str(raw).map_err(|e| Error::internal(format!("MODEL_SERVERS: {e}")))?;
     for (model, server) in &mut servers {
@@ -79,7 +79,7 @@ pub fn servers(
 }
 
 impl Server {
-    pub fn new(
+    pub(crate) fn new(
         url: &str,
         pin: Pin,
         leaf: Arc<dyn ResolvesClientCert>,
@@ -100,7 +100,7 @@ impl Server {
 
     /// Whether the server answered `/v1/models` listing `model` within the last [`PROBE_TTL`],
     /// probing again first if not; callers racing a stale probe share one.
-    pub async fn live(&self, model: &str) -> bool {
+    pub(crate) async fn live(&self, model: &str) -> bool {
         let mut last = self.probe.lock().await;
         if let Some((at, live)) = *last
             && at.elapsed() < PROBE_TTL
@@ -153,7 +153,11 @@ impl Server {
 
     /// Logs the model, the Revision that answered, the status and the time to the response
     /// head; never the request or the answer.
-    pub async fn complete(&self, model: &str, body: Bytes) -> Result<reqwest::Response, Error> {
+    pub(crate) async fn complete(
+        &self,
+        model: &str,
+        body: Bytes,
+    ) -> Result<reqwest::Response, Error> {
         let started = Instant::now();
         let answered = self
             .client

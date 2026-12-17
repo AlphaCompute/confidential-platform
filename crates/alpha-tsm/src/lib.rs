@@ -70,7 +70,7 @@ struct QuoteReply {
 /// One quote over `report_data`: from the guest agent's `GetQuote` when its socket exists,
 /// otherwise from configfs-tsm when the report directory exists, otherwise the agent's
 /// connect error.
-pub fn quote(report_data: &[u8; 64]) -> Result<Vec<u8>, Error> {
+pub(crate) fn quote(report_data: &[u8; 64]) -> Result<Vec<u8>, Error> {
     let socket = Path::new(DSTACK_SOCKET);
     let tsm = Path::new(TSM_REPORT_DIR);
     if !socket.exists() && tsm.is_dir() {

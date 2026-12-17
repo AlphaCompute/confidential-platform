@@ -17,7 +17,7 @@ use crate::error::ApiError;
 use crate::keys::hkdf;
 use crate::{Node, certs, later};
 
-pub const TICKET_TTL: Duration = Duration::from_secs(600);
+pub(crate) const TICKET_TTL: Duration = Duration::from_secs(600);
 
 const TICKET_LABEL: &[u8] = b"alphacompute-kms/channel-ticket/v1";
 
@@ -43,7 +43,7 @@ pub fn seal_ticket(
 }
 
 /// The channel id and `c2s` a ticket carries, while it has not expired at `now`.
-pub fn open_ticket(
+pub(crate) fn open_ticket(
     tenant_kek_root: &[u8; 32],
     ticket: &str,
     now: SystemTime,
@@ -65,7 +65,7 @@ pub fn open_ticket(
     Ok((*channel, Zeroizing::new(*c2s)))
 }
 
-pub async fn handshake(
+pub(crate) async fn handshake(
     State(node): State<Arc<Node>>,
     Body(hello, _): Body<ClientHello>,
 ) -> Result<Json<ServerHello>, ApiError> {

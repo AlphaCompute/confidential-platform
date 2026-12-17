@@ -82,7 +82,7 @@ impl Config {
 
     /// Built from a lookup function rather than the process environment, so validation is
     /// testable without touching global state.
-    pub fn build(get: impl Fn(&str) -> Option<String>) -> Result<Self, Error> {
+    pub(crate) fn build(get: impl Fn(&str) -> Option<String>) -> Result<Self, Error> {
         let models: Vec<String> = get("MODELS")
             .unwrap_or_default()
             .split(',')
@@ -115,15 +115,15 @@ impl Config {
         })
     }
 
-    pub fn default_model(&self) -> &str {
+    pub(crate) fn default_model(&self) -> &str {
         self.models.first().map_or("", String::as_str)
     }
 
-    pub fn allows(&self, model: &str) -> bool {
+    pub(crate) fn allows(&self, model: &str) -> bool {
         self.models.iter().any(|m| m == model)
     }
 
-    pub fn external_models(&self) -> impl Iterator<Item = &String> {
+    pub(crate) fn external_models(&self) -> impl Iterator<Item = &String> {
         self.models.iter().filter(|m| !self.own.contains_key(*m))
     }
 }
@@ -306,7 +306,7 @@ fn bearer(parts: &Parts) -> Result<&str, Error> {
 
 /// A metered caller.
 #[derive(Clone, Copy)]
-pub enum Caller {
+pub(crate) enum Caller {
     Key(keys::Key),
     /// An Instance of a tenant App, by its leaf; it may use only our own model servers.
     App {
@@ -318,7 +318,7 @@ pub enum Caller {
 /// The caller, or `None` for the shared caller bearer, extracted before any handler runs. A
 /// request without a bearer is an App's when its leaf, already chained to the KMS CA in the
 /// handshake, carries an Instance's SANs; a KMS node's leaf chains there too but carries none.
-pub struct AuthedCaller(pub Option<Caller>);
+pub(crate) struct AuthedCaller(pub Option<Caller>);
 
 fn app_instance(parts: &Parts) -> Result<Caller, Error> {
     let leaf = parts
@@ -359,7 +359,7 @@ impl FromRequestParts<Arc<AppState>> for AuthedCaller {
 }
 
 /// Proof of the admin bearer.
-pub struct Admin;
+pub(crate) struct Admin;
 
 impl FromRequestParts<Arc<AppState>> for Admin {
     type Rejection = Error;
@@ -390,7 +390,7 @@ async fn create_key(
     _: Admin,
     Path(org_id): Path<Uuid>,
     Json(body): Json<CreateKey>,
-) -> Result<(StatusCode, Json<keys::Created>), Error> {
+) -> Result<(StatusCode, Json<keys::Issued>), Error> {
     let created = keys::create(&state.pool, &state.keys_key, org_id, &body.name).await?;
     Ok((StatusCode::CREATED, Json(created)))
 }
