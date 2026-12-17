@@ -29,7 +29,7 @@ clippy	let_underscore_must_use	78
 clippy	map_unwrap_or	1
 clippy	missing_assert_message	8
 clippy	missing_errors_doc	211
-clippy	must_use_candidate	53
+clippy	must_use_candidate	52
 clippy	needless_for_each	2
 clippy	needless_pass_by_value	17
 clippy	needless_raw_string_hashes	1
@@ -57,10 +57,9 @@ js	comments	157
 korsai	accessor-beside-pub-field	1
 korsai	blocking-in-async	10
 korsai	bool-literal-argument	4
-korsai	error-source-erasure	4
 korsai	field-leak	2
 korsai	inert-config-field	3
-korsai	panic-reachable-from-pub	19
+korsai	panic-reachable-from-pub	15
 korsai	pub-without-workspace-user	7
 korsai	shim-reexport	13
 korsai	silent-error	19
