@@ -88,14 +88,20 @@ impl Meter {
         }
         // Only `\n` and `\r\n` line ends are framed; the bytes the caller gets are untouched.
         self.buf.extend(chunk.iter().filter(|&&b| b != b'\r'));
-        while let Some(end) = self.buf.windows(2).position(|w| w == b"\n\n") {
-            let split = end.saturating_add(2);
-            let rest = self.buf.get(split..).unwrap_or_default().to_vec();
-            let mut event = std::mem::replace(&mut self.buf, rest);
-            event.truncate(split);
-            if let Some(found) = sse_tokens(&event) {
+        let mut start = 0;
+        while let Some(end) = self
+            .buf
+            .get(start..)
+            .and_then(|rest| rest.windows(2).position(|w| w == b"\n\n"))
+        {
+            let stop = start.saturating_add(end).saturating_add(2);
+            if let Some(found) = self.buf.get(start..stop).and_then(sse_tokens) {
                 self.last = Some(found);
             }
+            start = stop;
+        }
+        if start > 0 {
+            self.buf = self.buf.get(start..).unwrap_or_default().to_vec();
         }
         if self.buf.len() > EVENT_MAX {
             self.buf.clear();

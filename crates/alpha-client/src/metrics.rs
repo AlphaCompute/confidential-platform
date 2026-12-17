@@ -10,6 +10,10 @@ use axum::routing::get;
 use parking_lot::Mutex;
 use tokio::net::TcpListener;
 
+#[derive(Debug, thiserror::Error)]
+#[error("metrics server: {0}")]
+struct Stopped(#[source] std::io::Error);
+
 static REQUESTS: Mutex<BTreeMap<(String, u16), u64>> = Mutex::new(BTreeMap::new());
 
 async fn record(request: Request, next: Next) -> Response {
@@ -62,10 +66,10 @@ pub async fn serve(
     Ok((
         router.layer(axum::middleware::from_fn(record)),
         async move {
-            axum::serve(listener, metrics)
-                .await
-                .err()
-                .unwrap_or_else(|| std::io::Error::other("metrics server stopped"))
+            match axum::serve(listener, metrics).await {
+                Ok(()) => std::io::Error::other("metrics server stopped"),
+                Err(e) => std::io::Error::new(e.kind(), Stopped(e)),
+            }
         },
     ))
 }

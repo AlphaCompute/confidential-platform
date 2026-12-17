@@ -54,12 +54,14 @@ pub enum Error {
     Agent(String),
     #[error("CCEL: {0}")]
     Ccel(&'static str),
-    #[error("guest agent: {0}: {1}")]
-    AgentReply(&'static str, #[source] serde_json::Error),
+    #[error("{what}: {source}")]
+    Json {
+        what: &'static str,
+        #[source]
+        source: serde_json::Error,
+    },
     #[error("runtime event log: {0}")]
     RuntimeEvents(String),
-    #[error("runtime event log: {0}")]
-    RuntimeEventJson(#[source] serde_json::Error),
     #[error("configfs-tsm: {0}")]
     Tsm(String),
     #[error("quote: {0}")]
@@ -215,8 +217,10 @@ fn quote_from(socket: &Path, report_data: &[u8; 64]) -> Result<Vec<u8>, Error> {
         socket,
         &format!("/GetQuote?report_data=0x{}", hex::encode(report_data)),
     )?;
-    let reply: QuoteReply =
-        serde_json::from_slice(&body).map_err(|e| Error::AgentReply("GetQuote reply", e))?;
+    let reply: QuoteReply = serde_json::from_slice(&body).map_err(|source| Error::Json {
+        what: "guest agent: GetQuote reply",
+        source,
+    })?;
     hex::decode(reply.quote.trim().trim_start_matches("0x"))
         .ok()
         .filter(|quote| !quote.is_empty())
@@ -242,10 +246,14 @@ pub fn app_compose() -> Result<String, Error> {
 
 fn app_compose_from(socket: &Path) -> Result<String, Error> {
     let body = get(socket, "/Info")?;
-    let reply: InfoReply =
-        serde_json::from_slice(&body).map_err(|e| Error::AgentReply("Info reply", e))?;
-    let tcb: TcbInfo =
-        serde_json::from_str(&reply.tcb_info).map_err(|e| Error::AgentReply("Info tcb_info", e))?;
+    let reply: InfoReply = serde_json::from_slice(&body).map_err(|source| Error::Json {
+        what: "guest agent: Info reply",
+        source,
+    })?;
+    let tcb: TcbInfo = serde_json::from_str(&reply.tcb_info).map_err(|source| Error::Json {
+        what: "guest agent: Info tcb_info",
+        source,
+    })?;
     Ok(tcb.app_compose)
 }
 
@@ -410,7 +418,10 @@ fn runtime_events(text: &str) -> Result<Vec<EventLogEntry>, Error> {
         .filter(|line| !line.trim().is_empty())
         .map(|line| {
             let RuntimeEvent { event, payload } =
-                serde_json::from_str(line).map_err(Error::RuntimeEventJson)?;
+                serde_json::from_str(line).map_err(|source| Error::Json {
+                    what: "runtime event log",
+                    source,
+                })?;
             let event_payload = BASE64_STANDARD
                 .decode(payload)
                 .map_err(|e| Error::RuntimeEvents(e.to_string()))?;

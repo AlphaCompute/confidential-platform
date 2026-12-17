@@ -181,7 +181,7 @@ async fn run() -> Result<(), Error> {
         () = alpha_client::tls::serve(public, Arc::new(tls), app, async {
             term.recv().await;
         }) => Ok(()),
-        stopped = metrics => Err(Error::internal(format!("metrics: {stopped}"))),
+        stopped = metrics => Err(Error::internal(stopped.to_string())),
         error = probes => Err(error),
     }
 }

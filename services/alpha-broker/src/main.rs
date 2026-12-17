@@ -107,7 +107,7 @@ async fn run() -> Result<(), Error> {
         served = instance.serve(listener, Clients::Kms, app, |identity| {
             refresh(runtime, &state, identity)
         }) => served.map_err(|e| Error::internal(e.to_string())),
-        stopped = metrics => Err(Error::internal(format!("metrics: {stopped}"))),
+        stopped = metrics => Err(Error::internal(stopped.to_string())),
     }
 }
 

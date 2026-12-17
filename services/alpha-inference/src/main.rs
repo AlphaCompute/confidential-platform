@@ -110,7 +110,7 @@ async fn run() -> Result<(), Error> {
         served = instance.serve(listener, Clients::Kms, app, |_| refresh(runtime, &state)) => {
             served.map_err(|e| Error::internal(e.to_string()))
         }
-        stopped = metrics => Err(Error::internal(format!("metrics: {stopped}"))),
+        stopped = metrics => Err(Error::internal(stopped.to_string())),
     };
     state.usage_tasks.close();
     if tokio::time::timeout(USAGE_DRAIN, state.usage_tasks.wait())
