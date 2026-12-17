@@ -49,7 +49,7 @@ js_comments() {
 }
 
 suppressions() {
-  printf 'rust\tsuppressions\t%s\n' "$(git grep -hE '#!?\[(allow|expect)\(' -- '*.rs' | wc -l | tr -d ' ')"
+  printf 'rust\tsuppressions\t%s\n' "$(git grep -hE '#!?\[(allow|expect)\(|korsai-ignore' -- '*.rs' | wc -l | tr -d ' ')"
   printf 'js\tsuppressions\t%s\n' "$(git grep -hE 'eslint-disable|biome-ignore' -- 'web/*.js' | wc -l | tr -d ' ')"
 }
 
@@ -88,12 +88,12 @@ biome() {
     | (.category // "unknown") | sub("^lint/"; "") end' | count biome
 }
 
-deslop_please() {
-  run "0 1" deslop-please --json | jq -rs '.[0].diagnostics[].lint' | count deslop-please
+korsai() {
+  run "0 1" korsai check --json | jq -r '.findings[].rule' | count korsai
 }
 
 measure() {
-  { clippy; rust_comments; js_comments; suppressions; deny; typos; actionlint; zizmor; biome; deslop_please; } |
+  { clippy; rust_comments; js_comments; suppressions; deny; typos; actionlint; zizmor; biome; korsai; } |
     awk -F'\t' '$3 > 0' | LC_ALL=C sort
 }
 
