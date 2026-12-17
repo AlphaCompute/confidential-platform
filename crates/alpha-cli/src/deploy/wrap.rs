@@ -4,6 +4,7 @@
 //! The published service keeps its plain port on the compose network only: `alpha-runtime` owns
 //! the CVM's 443, terminates TLS there with the Instance leaf and proxies to it.
 
+use crate::Error;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, SystemTime};
 
@@ -62,29 +63,29 @@ pub struct Wrapped {
     pub secrets: BTreeSet<String>,
 }
 
-pub fn parse(bytes: &[u8]) -> Result<Plain, String> {
+pub fn parse(bytes: &[u8]) -> Result<Plain, Error> {
     if bytes.len() > MAX_COMPOSE_BYTES {
-        return Err(format!(
+        return Err(Error::invalid(format!(
             "compose: {} bytes is over the 256 KiB limit; make it smaller",
             bytes.len()
-        ));
+        )));
     }
     let text = std::str::from_utf8(bytes)
-        .map_err(|_| "compose: not UTF-8; save it as UTF-8".to_owned())?;
-    let mut root: Yaml =
-        serde_yaml_ng::from_str(text).map_err(|e| format!("compose: {e}; fix the YAML"))?;
+        .map_err(|_| Error::invalid("compose: not UTF-8; save it as UTF-8"))?;
+    let mut root: Yaml = serde_yaml_ng::from_str(text).map_err(Error::yaml("compose"))?;
     if let Some(tag) = find(&root, &|v| match v {
         Yaml::Tagged(t) => Some(t.tag.to_string()),
         _ => None,
     }) {
-        return Err(format!(
+        return Err(Error::invalid(format!(
             "compose: the YAML tag {tag} is not supported; write the value itself"
-        ));
+        )));
     }
-    root.apply_merge()
-        .map_err(|e| format!("compose: {e}; fix the YAML"))?;
+    root.apply_merge().map_err(Error::yaml("compose"))?;
     let Yaml::Mapping(root) = root else {
-        return Err("compose: not a mapping; write a docker-compose file".into());
+        return Err(Error::invalid(
+            "compose: not a mapping; write a docker-compose file",
+        ));
     };
     let (mut services, mut volumes, mut secrets) = (None, None, None);
     for (k, v) in root {
@@ -94,10 +95,10 @@ pub fn parse(bytes: &[u8]) -> Result<Plain, String> {
             Some("secrets") => secrets = Some(v),
             Some(k) if k == "version" || k == "name" || k.starts_with("x-") => {}
             _ => {
-                return Err(format!(
+                return Err(Error::invalid(format!(
                     "compose: {} is not supported; remove it",
                     shown(&k)
-                ));
+                )));
             }
         }
     }
@@ -107,23 +108,23 @@ pub fn parse(bytes: &[u8]) -> Result<Plain, String> {
             unreserved(&name, "volumes")?;
             match option(&v, |_, _| false) {
                 None => Ok(name),
-                Some(what) => Err(format!(
+                Some(what) => Err(Error::invalid(format!(
                     "volumes.{name}: {what} is not supported; declare it as `{name}: {{}}`, a volume of this compose"
-                )),
+                ))),
             }
         })
-        .collect::<Result<Vec<_>, String>>()?;
+        .collect::<Result<Vec<_>, Error>>()?;
     let declared = section(secrets, "secrets")?
         .into_iter()
         .map(|(name, v)| {
             match option(&v, |k, v| k.as_str() == Some("external") && v.as_bool() == Some(true)) {
                 None => Ok(name),
-                Some(what) => Err(format!(
+                Some(what) => Err(Error::invalid(format!(
                     "secrets.{name}: {what} is not supported; values come from the signing page, declare it as `{name}: {{}}`"
-                )),
+                ))),
             }
         })
-        .collect::<Result<BTreeSet<_>, String>>()?;
+        .collect::<Result<BTreeSet<_>, Error>>()?;
 
     let services = section(services, "services")?;
     let names: BTreeSet<String> = services.iter().map(|(name, _)| name.clone()).collect();
@@ -133,35 +134,37 @@ pub fn parse(bytes: &[u8]) -> Result<Plain, String> {
     for (service, value) in services {
         unreserved(&service, "services")?;
         let Yaml::Mapping(value) = value else {
-            return Err(format!("services.{service}: not a mapping; write its keys"));
+            return Err(Error::invalid(format!(
+                "services.{service}: not a mapping; write its keys"
+            )));
         };
         let mut targets = Vec::new();
         for (k, v) in &value {
             let Some(k) = k.as_str().filter(|k| SERVICE_KEYS.contains(k)) else {
-                return Err(format!(
+                return Err(Error::invalid(format!(
                     "services.{service}: {} is not supported; the keys allowed are {}",
                     shown(k),
                     SERVICE_KEYS.join(", ")
-                ));
+                )));
             };
             let place = format!("services.{service}.{k}");
             if let Some(s) = find(v, &|v| v.as_str().filter(|s| interpolates(s))) {
-                return Err(format!(
+                return Err(Error::invalid(format!(
                     "{place}: {s} interpolates; write the value, or `$$` for a literal `$`; the CVM has no environment for interpolation"
-                ));
+                )));
             }
             match k {
                 "image" => {
-                    let image = v
-                        .as_str()
-                        .ok_or_else(|| format!("{place}: not a string; name the image"))?;
+                    let image = v.as_str().ok_or_else(|| {
+                        Error::invalid(format!("{place}: not a string; name the image"))
+                    })?;
                     if image.contains('@') && !pinned(image) {
-                        return Err(format!(
+                        return Err(Error::invalid(format!(
                             "{place}: {image} has a malformed digest; write <image>@sha256:<64 lowercase hex digits>"
-                        ));
+                        )));
                     }
                     if !pinned(image) {
-                        tagged(image).map_err(|e| format!("{place}: {e}"))?;
+                        tagged(image).map_err(Error::context(place))?;
                     }
                 }
                 "environment" => {
@@ -171,25 +174,25 @@ pub fn parse(bytes: &[u8]) -> Result<Plain, String> {
                             .iter()
                             .find(|i| !i.as_str().is_some_and(|s| s.contains('='))),
                         _ => {
-                            return Err(format!(
+                            return Err(Error::invalid(format!(
                                 "{place}: not a list or mapping; write NAME: value"
-                            ));
+                            )));
                         }
                     };
                     if let Some(name) = unset {
-                        return Err(format!(
+                        return Err(Error::invalid(format!(
                             "{place}: {} has no value; give it a value, or declare it as a secret",
                             shown(name)
-                        ));
+                        )));
                     }
                 }
                 "ports" => {
                     for item in list(v, &place)? {
                         let port = container_port(item).ok_or_else(|| {
-                            format!(
+                            Error::invalid(format!(
                                 "{place}: {} is not a TCP port; write \"<host port>:<container port>\"",
                                 shown(item)
-                            )
+                            ))
                         })?;
                         endpoints.push((service.clone(), port));
                     }
@@ -197,10 +200,10 @@ pub fn parse(bytes: &[u8]) -> Result<Plain, String> {
                 "volumes" => {
                     for item in list(v, &place)? {
                         let target = named_mount(item, &volumes).ok_or_else(|| {
-                            format!(
+                            Error::invalid(format!(
                                 "{place}: {} is not a named volume of this compose; declare it under top-level volumes and mount it by name",
                                 shown(item)
-                            )
+                            ))
                         })?;
                         targets.push(target);
                     }
@@ -209,16 +212,16 @@ pub fn parse(bytes: &[u8]) -> Result<Plain, String> {
                     let mut listed = BTreeSet::new();
                     for item in list(v, &place)? {
                         if item.is_mapping() {
-                            return Err(format!(
+                            return Err(Error::invalid(format!(
                                 "{place}: {} is not supported; list the secret by name, its file is /run/secrets/<name>",
                                 shown(item)
-                            ));
+                            )));
                         }
                         let name = name(item.clone(), &place)?;
                         if !declared.contains(&name) {
-                            return Err(format!(
+                            return Err(Error::invalid(format!(
                                 "{place}: {name} is not declared; declare it under top-level secrets"
-                            ));
+                            )));
                         }
                         listed.insert(name);
                     }
@@ -231,24 +234,24 @@ pub fn parse(bytes: &[u8]) -> Result<Plain, String> {
                         Yaml::Mapping(m) => m.keys().collect(),
                         Yaml::Sequence(items) => items.iter().collect(),
                         _ => {
-                            return Err(format!(
+                            return Err(Error::invalid(format!(
                                 "{place}: not a list or mapping; list the services it waits for"
-                            ));
+                            )));
                         }
                     };
                     for dependency in dependencies {
                         match dependency.as_str() {
                             Some(RUNTIME_SERVICE) => {
-                                return Err(format!(
+                                return Err(Error::invalid(format!(
                                     "{place}: {RUNTIME_SERVICE} is added by the platform; remove it, a service that lists secrets already waits for it"
-                                ));
+                                )));
                             }
                             Some(d) if names.contains(d) => {}
                             _ => {
-                                return Err(format!(
+                                return Err(Error::invalid(format!(
                                     "{place}: {} is not a service of this compose; remove it or add the service",
                                     shown(dependency)
-                                ));
+                                )));
                             }
                         }
                     }
@@ -257,9 +260,9 @@ pub fn parse(bytes: &[u8]) -> Result<Plain, String> {
             }
         }
         if !value.contains_key("image") {
-            return Err(format!(
+            return Err(Error::invalid(format!(
                 "services.{service}: no image; name one, by tag or as <image>@sha256:<digest>"
-            ));
+            )));
         }
         if secrets.contains_key(&service)
             && let Some(target) = targets.iter().find(|t| {
@@ -267,23 +270,23 @@ pub fn parse(bytes: &[u8]) -> Result<Plain, String> {
                     .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
             })
         {
-            return Err(format!(
+            return Err(Error::invalid(format!(
                 "services.{service}.volumes: {target} is where its secrets are mounted; mount the volume elsewhere"
-            ));
+            )));
         }
         plain_services.push((service, value));
     }
     let [endpoint] = <[(String, u16); 1]>::try_from(endpoints).map_err(|all| {
-        format!(
+        Error::invalid(format!(
             "services: {} ports are published; publish exactly one, the App's Endpoint",
             all.len()
-        )
+        ))
     })?;
     if !alpha_core::is_upstream_host(&endpoint.0) {
-        return Err(format!(
+        return Err(Error::invalid(format!(
             "services.{}: the published service is reached by name over the compose network; use dot-separated labels of 1 to 63 characters",
             endpoint.0
-        ));
+        )));
     }
     Ok(Plain {
         services: plain_services,
@@ -299,12 +302,12 @@ pub fn wrap(
     digests: &BTreeMap<String, String>,
     app_id: AppId,
     runtime: &Runtime,
-) -> Result<Wrapped, String> {
+) -> Result<Wrapped, Error> {
     if !pinned_reference(&runtime.image) {
-        return Err(format!(
+        return Err(Error::invalid(format!(
             "runtime image {:?}: not one pinned image reference; give it as <image>@sha256:<digest>",
             runtime.image
-        ));
+        )));
     }
     let Plain {
         services: plain_services,
@@ -322,7 +325,9 @@ pub fn wrap(
             let v = match k.as_str() {
                 Some("secrets" | "ports") => continue,
                 Some("image") => {
-                    let image = v.as_str().ok_or("image is not a string")?;
+                    let image = v
+                        .as_str()
+                        .ok_or_else(|| Error::invalid("image is not a string"))?;
                     Yaml::String(pin(image, digests)?)
                 }
                 Some("depends_on") if secrets_volume.is_some() => after_runtime(v)?,
@@ -354,7 +359,7 @@ pub fn wrap(
         strings(&[&format!("{APP_PORT}:{}", alpha_client::runtime::TLS_PORT)]),
     );
     let Some(Yaml::Mapping(environment)) = runtime_service.get_mut("environment") else {
-        return Err("runtime service has no environment".into());
+        return Err(Error::invalid("runtime service has no environment"));
     };
     environment.insert(
         key("ALPHACOMPUTE_TLS_UPSTREAM"),
@@ -363,10 +368,10 @@ pub fn wrap(
     // Only when some service waits for its secrets: a runtime image without the `healthcheck`
     // subcommand ignores its arguments and would start a second runtime that takes the socket.
     if !secrets.is_empty() {
-        let map = serde_json::to_string(&secrets).map_err(|e| e.to_string())?;
+        let map = serde_json::to_string(&secrets).map_err(Error::other)?;
         environment.insert(key("ALPHACOMPUTE_SECRETS"), key(&map));
         let Some(Yaml::Sequence(mounts)) = runtime_service.get_mut("volumes") else {
-            return Err("runtime service has no volumes".into());
+            return Err(Error::invalid("runtime service has no volumes"));
         };
         for name in secrets.keys() {
             mounts.push(key(&format!(
@@ -401,7 +406,7 @@ pub fn wrap(
     let mut root = Mapping::new();
     root.insert(key("services"), Yaml::Mapping(services));
     root.insert(key("volumes"), Yaml::Mapping(root_volumes));
-    let yaml = serde_yaml_ng::to_string(&root).map_err(|e| e.to_string())?;
+    let yaml = serde_yaml_ng::to_string(&root).map_err(Error::other)?;
     let compose = super::envelope(app_id, yaml, &["ALPHACOMPUTE_KMS_ENDPOINTS"], false)?;
     Ok(Wrapped {
         compose_hash: compose_hash(&compose),
@@ -410,11 +415,11 @@ pub fn wrap(
     })
 }
 
-fn section(value: Option<Yaml>, place: &str) -> Result<Vec<(String, Yaml)>, String> {
+fn section(value: Option<Yaml>, place: &str) -> Result<Vec<(String, Yaml)>, Error> {
     let mapping = match value {
         None | Some(Yaml::Null) => Mapping::new(),
         Some(Yaml::Mapping(m)) => m,
-        Some(_) => return Err(format!("{place}: not a mapping")),
+        Some(_) => return Err(Error::invalid(format!("{place}: not a mapping"))),
     };
     mapping
         .into_iter()
@@ -422,13 +427,13 @@ fn section(value: Option<Yaml>, place: &str) -> Result<Vec<(String, Yaml)>, Stri
         .collect()
 }
 
-fn name(value: Yaml, place: &str) -> Result<String, String> {
+fn name(value: Yaml, place: &str) -> Result<String, Error> {
     match value {
         Yaml::String(s) if is_key_purpose(&s) => Ok(s),
-        other => Err(format!(
+        other => Err(Error::invalid(format!(
             "{place}: {} is not a name; use 1 to 64 lowercase letters, digits, `.`, `_` or `-`, starting with a letter or digit",
             shown(&other)
-        )),
+        ))),
     }
 }
 
@@ -468,19 +473,19 @@ fn interpolates(s: &str) -> bool {
     s.replace("$$", "").contains('$')
 }
 
-fn unreserved(name: &str, place: &str) -> Result<(), String> {
+fn unreserved(name: &str, place: &str) -> Result<(), Error> {
     if name.starts_with("alpha-") {
-        return Err(format!(
+        return Err(Error::invalid(format!(
             "{place}.{name}: names starting with alpha- are reserved; rename it"
-        ));
+        )));
     }
     Ok(())
 }
 
-fn list<'a>(value: &'a Yaml, place: &str) -> Result<&'a Vec<Yaml>, String> {
+fn list<'a>(value: &'a Yaml, place: &str) -> Result<&'a Vec<Yaml>, Error> {
     value
         .as_sequence()
-        .ok_or_else(|| format!("{place}: not a list"))
+        .ok_or_else(|| Error::invalid(format!("{place}: not a list")))
 }
 
 /// The runtime service's pins, only from a platform document verified under the release key set.
@@ -489,11 +494,13 @@ pub fn runtime(
     keys: &ReleaseKeys,
     now: SystemTime,
     image: &str,
-) -> Result<Runtime, String> {
+) -> Result<Runtime, Error> {
     let summary = crate::sign::check(artifact, keys, now)?;
-    let kms_ca_spki_sha256 = summary.kms_ca_spki_sha256.ok_or(
-        "the platform document names no KMS CA yet; wrap against a document that pins one",
-    )?;
+    let kms_ca_spki_sha256 = summary.kms_ca_spki_sha256.ok_or_else(|| {
+        Error::invalid(
+            "the platform document names no KMS CA yet; wrap against a document that pins one",
+        )
+    })?;
     Ok(Runtime {
         image: image.to_owned(),
         kms_ca_spki_sha256,
@@ -503,30 +510,30 @@ pub fn runtime(
 
 /// What [`wrap`] printed, read back from a file that may have been edited since: the App id in the
 /// compose's `name` and the compose itself, once they hold together as the KMS will check them.
-pub fn wrapped(output: &serde_json::Value) -> Result<(AppId, String), String> {
+pub fn wrapped(output: &serde_json::Value) -> Result<(AppId, String), Error> {
     let field = |key: &str| {
         output
             .get(key)
             .and_then(serde_json::Value::as_str)
-            .ok_or(format!("{key}: missing or not a string"))
+            .ok_or_else(|| Error::invalid(format!("{key}: missing or not a string")))
     };
     let compose = field("compose")?;
     let hash = field("compose_hash")?;
     if hash != compose_hash(compose).to_string() {
-        return Err(format!(
+        return Err(Error::invalid(format!(
             "compose_hash: {hash} is not the SHA-256 of compose; wrap the compose again"
-        ));
+        )));
     }
     let parsed: serde_json::Value =
-        serde_json::from_str(compose).map_err(|e| format!("compose: not JSON: {e}"))?;
+        serde_json::from_str(compose).map_err(Error::context("compose: not JSON"))?;
     let name = parsed
         .get("name")
         .and_then(serde_json::Value::as_str)
         .unwrap_or_default();
     let app_id: AppId = name
         .parse()
-        .map_err(|_| format!("compose: name {name} is not an App id"))?;
-    alpha_core::check_registration(compose, app_id).map_err(|e| format!("compose: {e}"))?;
+        .map_err(|_| Error::invalid(format!("compose: name {name} is not an App id")))?;
+    alpha_core::check_registration(compose, app_id).map_err(Error::context("compose"))?;
     Ok((app_id, compose.to_owned()))
 }
 
@@ -541,19 +548,19 @@ pub fn registry_client_builder() -> reqwest::ClientBuilder {
 
 /// The digest the registry pins a tagged image to, through one anonymous token request and one
 /// manifest HEAD.
-pub async fn resolve(http: &reqwest::Client, image: &str) -> Result<String, String> {
+pub async fn resolve(http: &reqwest::Client, image: &str) -> Result<String, Error> {
     #[derive(Deserialize)]
     struct Token {
         token: String,
     }
     let ((_, api, token_url, service), repository, tag) =
-        tagged(image).map_err(|e| format!("image {e}"))?;
+        tagged(image).map_err(Error::context("image"))?;
     let failed = |e: reqwest::Error| {
         let reason = std::iter::successors(Some(&e as &dyn std::error::Error), |e| e.source())
             .map(ToString::to_string)
             .collect::<Vec<_>>()
             .join(": ");
-        format!("could not resolve {image}: {reason}; pin @sha256:")
+        Error::invalid(format!("could not resolve {image}: {reason}; pin @sha256:"))
     };
     let token = http
         .get(format!(
@@ -564,7 +571,9 @@ pub async fn resolve(http: &reqwest::Client, image: &str) -> Result<String, Stri
         .map_err(failed)?;
     // A JSON error can quote the body, which a refusal never repeats.
     let Token { token } = answered(image, token)?.json().await.map_err(|_| {
-        format!("could not resolve {image}: the token answer carries no token; pin @sha256:")
+        Error::invalid(format!(
+            "could not resolve {image}: the token answer carries no token; pin @sha256:"
+        ))
     })?;
     let manifest = http
         .head(format!("https://{api}/v2/{repository}/manifests/{tag}"))
@@ -582,9 +591,9 @@ pub async fn resolve(http: &reqwest::Client, image: &str) -> Result<String, Stri
         .filter(|d| digest(d))
         .map(str::to_owned)
         .ok_or_else(|| {
-            format!(
+            Error::invalid(format!(
                 "could not resolve {image}: the registry gave no sha256:<64 lowercase hex> Docker-Content-Digest; pin @sha256:"
-            )
+            ))
         })
 }
 
@@ -592,7 +601,7 @@ pub async fn resolve(http: &reqwest::Client, image: &str) -> Result<String, Stri
 pub async fn resolve_all(
     http: &reqwest::Client,
     plain: &Plain,
-) -> Result<BTreeMap<String, String>, String> {
+) -> Result<BTreeMap<String, String>, Error> {
     let tags: BTreeSet<&str> = plain
         .services
         .iter()
@@ -606,14 +615,14 @@ pub async fn resolve_all(
     Ok(digests)
 }
 
-fn answered(image: &str, response: reqwest::Response) -> Result<reqwest::Response, String> {
+fn answered(image: &str, response: reqwest::Response) -> Result<reqwest::Response, Error> {
     let status = response.status();
     if status.is_success() {
         return Ok(response);
     }
     // Docker Hub and quay answer 401 for a missing repository as for a private one, and ghcr
     // refuses the token with 403, so one message covers all of them.
-    Err(match status.as_u16() {
+    Err(Error::invalid(match status.as_u16() {
         401 | 403 | 404 => format!(
             "image {image}: the registry answered {status}, it is private or missing; make it public or pin @sha256: yourself"
         ),
@@ -621,7 +630,7 @@ fn answered(image: &str, response: reqwest::Response) -> Result<reqwest::Respons
             format!("image {image}: the registry answered {status}; retry later or pin a digest")
         }
         _ => format!("could not resolve {image}: the registry answered {status}; pin @sha256:"),
-    })
+    }))
 }
 
 fn pinned(image: &str) -> bool {
@@ -652,21 +661,21 @@ fn split(image: &str) -> (&str, &str) {
 
 /// The registry, repository and tag of a reference by tag. The repository and tag go into the
 /// registry's URLs, so they are held to Docker's grammar; only the table picks a host.
-fn tagged(image: &str) -> Result<(Registry, String, &str), String> {
+fn tagged(image: &str) -> Result<(Registry, String, &str), Error> {
     let (domain, rest) = split(image);
     let registry = REGISTRIES
         .iter()
         .find(|(d, ..)| *d == domain)
         .copied()
         .ok_or_else(|| {
-            format!(
+            Error::invalid(format!(
                 "{image} is a tag outside Docker Hub, ghcr.io and quay.io; pin it as <image>@sha256:<digest>"
-            )
+            ))
         })?;
     let (path, tag) = grammatical(rest).ok_or_else(|| {
-        format!(
+        Error::invalid(format!(
             "{image} is not an image reference; write <repository>:<tag> in lowercase, or pin it as <image>@sha256:<digest>"
-        )
+        ))
     })?;
     let repository = match (domain, path.contains('/')) {
         ("docker.io", false) => format!("library/{path}"),
@@ -717,7 +726,7 @@ fn pinned_reference(image: &str) -> bool {
         && grammatical(rest).is_some()
 }
 
-fn pin(image: &str, digests: &BTreeMap<String, String>) -> Result<String, String> {
+fn pin(image: &str, digests: &BTreeMap<String, String>) -> Result<String, Error> {
     if pinned(image) {
         return Ok(image.to_owned());
     }
@@ -725,11 +734,13 @@ fn pin(image: &str, digests: &BTreeMap<String, String>) -> Result<String, String
         .get(image)
         .map(|digest| format!("{image}@{digest}"))
         .ok_or_else(|| {
-            format!("image {image}: the tag is not resolved; pin it as <image>@sha256:<digest>")
+            Error::invalid(format!(
+                "image {image}: the tag is not resolved; pin it as <image>@sha256:<digest>"
+            ))
         })
 }
 
-fn after_runtime(depends_on: Yaml) -> Result<Yaml, String> {
+fn after_runtime(depends_on: Yaml) -> Result<Yaml, Error> {
     let condition = |c: &str| {
         let mut m = Mapping::new();
         m.insert(key("condition"), key(c));
@@ -741,7 +752,7 @@ fn after_runtime(depends_on: Yaml) -> Result<Yaml, String> {
             .into_iter()
             .map(|s| (s, condition("service_started")))
             .collect(),
-        _ => return Err("depends_on is not a list or mapping".into()),
+        _ => return Err(Error::invalid("depends_on is not a list or mapping")),
     };
     map.insert(key(RUNTIME_SERVICE), condition("service_healthy"));
     Ok(Yaml::Mapping(map))
@@ -846,7 +857,7 @@ mod tests {
         fs::read_to_string(dir("08-wrap").join("compose.yaml")).unwrap()
     }
 
-    fn wrap_text(text: &str, digests: &BTreeMap<String, String>) -> Result<Wrapped, String> {
+    fn wrap_text(text: &str, digests: &BTreeMap<String, String>) -> Result<Wrapped, Error> {
         let spec = deploy_spec();
         wrap(parse(text.as_bytes())?, digests, spec.app_id, &spec.runtime)
     }
@@ -1012,8 +1023,8 @@ mod tests {
         assert_eq!(cases.keys().collect::<Vec<_>>(), decided);
         for (name, case) in &cases {
             let err = parse(case.compose.as_bytes()).unwrap_err();
-            assert!(err.contains(&case.refusal), "{name}: {err}");
-            assert!(err.contains("; "), "{name}: {err}");
+            assert!(err.to_string().contains(&case.refusal), "{name}: {err}");
+            assert!(err.to_string().contains("; "), "{name}: {err}");
         }
     }
 
@@ -1028,9 +1039,9 @@ mod tests {
         parse(text.as_bytes()).unwrap();
         text.push('\n');
         let err = parse(text.as_bytes()).unwrap_err();
-        assert!(err.contains("256 KiB"), "{err}");
+        assert!(err.to_string().contains("256 KiB"), "{err}");
         let err = parse(&[b'['; MAX_COMPOSE_BYTES + 1]).unwrap_err();
-        assert!(err.contains("256 KiB"), "{err}");
+        assert!(err.to_string().contains("256 KiB"), "{err}");
     }
 
     #[test]
@@ -1038,7 +1049,7 @@ mod tests {
         let mut bytes = b"# \xff\n".to_vec();
         bytes.extend_from_slice(vector_compose().as_bytes());
         let err = parse(&bytes).unwrap_err();
-        assert!(err.contains("UTF-8"), "{err}");
+        assert!(err.to_string().contains("UTF-8"), "{err}");
     }
 
     fn single(name: &str, port: &str) -> String {
@@ -1055,10 +1066,10 @@ mod tests {
         }
         for name in ["alpha-web", &"a".repeat(64), &"a".repeat(65), "..", "Web"] {
             let err = parse(single(name, "\"8080:80\"").as_bytes()).unwrap_err();
-            assert!(err.contains(name), "{err}");
+            assert!(err.to_string().contains(name), "{err}");
         }
         let err = parse(single("Web", "\"8080:80\"").as_bytes()).unwrap_err();
-        assert!(err.contains("lowercase"), "{err}");
+        assert!(err.to_string().contains("lowercase"), "{err}");
 
         for (item, port) in [
             ("\"8080:65535\"", 65535),
@@ -1072,7 +1083,7 @@ mod tests {
         }
         for item in ["\"8080:0\"", "\"8080:65536\"", "\"8080:80/udp\""] {
             let err = parse(single("web", item).as_bytes()).unwrap_err();
-            assert!(err.contains("not a TCP port"), "{item}: {err}");
+            assert!(err.to_string().contains("not a TCP port"), "{item}: {err}");
         }
     }
 
@@ -1127,7 +1138,10 @@ mod tests {
             &format!("nginx:{}", "a".repeat(129)),
         ] {
             let err = tagged(image).unwrap_err();
-            assert!(err.contains("not an image reference"), "{image}: {err}");
+            assert!(
+                err.to_string().contains("not an image reference"),
+                "{image}: {err}"
+            );
         }
         let with = |image: &str| replaced(&single("web", "\"8080:80\""), "nginx@sha256:", image);
         let hex = "ab".repeat(32);
@@ -1147,7 +1161,7 @@ mod tests {
         ] {
             let text = with(image).replace(&hex, "");
             let err = parse(text.as_bytes()).unwrap_err();
-            assert!(err.contains("a tag outside"), "{image}: {err}");
+            assert!(err.to_string().contains("a tag outside"), "{image}: {err}");
         }
         for digest in [
             format!("sha256:{}", "AB".repeat(32)),
@@ -1156,7 +1170,10 @@ mod tests {
         ] {
             let text = with("nginx@").replace(&hex, &digest);
             let err = parse(text.as_bytes()).unwrap_err();
-            assert!(err.contains("malformed digest"), "{digest}: {err}");
+            assert!(
+                err.to_string().contains("malformed digest"),
+                "{digest}: {err}"
+            );
         }
     }
 
@@ -1212,7 +1229,7 @@ mod tests {
         let text = replaced(&vector_compose(), &pinned, "nginx:1.27");
         let err = wrap_text(&text, &BTreeMap::new()).unwrap_err();
         assert!(
-            err.contains("nginx:1.27") && err.contains("@sha256:"),
+            err.to_string().contains("nginx:1.27") && err.to_string().contains("@sha256:"),
             "{err}"
         );
         let digest = format!("sha256:{}", "aa".repeat(32));
@@ -1231,7 +1248,8 @@ mod tests {
         let plain = parse(vector_compose().as_bytes()).unwrap();
         let err = wrap(plain, &BTreeMap::new(), spec.app_id, &spec.runtime).unwrap_err();
         assert!(
-            err.contains("ghcr.io/alphacompute/alpha-runtime:latest"),
+            err.to_string()
+                .contains("ghcr.io/alphacompute/alpha-runtime:latest"),
             "{err}"
         );
     }
@@ -1255,7 +1273,10 @@ mod tests {
             spec.runtime.image = bad.clone();
             let plain = parse(vector_compose().as_bytes()).unwrap();
             let err = wrap(plain, &BTreeMap::new(), spec.app_id, &spec.runtime).unwrap_err();
-            assert!(err.starts_with("runtime image "), "{bad:?}: {err}");
+            assert!(
+                err.to_string().starts_with("runtime image "),
+                "{bad:?}: {err}"
+            );
         }
     }
 
@@ -1284,7 +1305,7 @@ mod tests {
         let (good, _) = wrapped_vector();
         let refused = |output: Value, what: &str| {
             let err = wrapped(&output).unwrap_err();
-            assert!(err.contains(what), "{what}: {err}");
+            assert!(err.to_string().contains(what), "{what}: {err}");
         };
         let with =
             |compose: &str| json!({ "compose_hash": compose_hash(compose), "compose": compose });
@@ -1352,6 +1373,6 @@ mod tests {
         )
         .unwrap();
         let err = runtime(&day0, &key.verifying_key().into(), now, &image).unwrap_err();
-        assert!(err.contains("names no KMS CA"), "{err}");
+        assert!(err.to_string().contains("names no KMS CA"), "{err}");
     }
 }

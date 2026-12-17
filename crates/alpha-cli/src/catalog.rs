@@ -2,6 +2,7 @@
 //! wrote becomes a catalog file: its init-data is the template, and the Pod without the init-data
 //! annotation is the pod.
 
+use crate::Error;
 use alpha_core::catalog::{CatalogFile, Entry, Resources, Substitutions};
 use std::collections::BTreeMap;
 
@@ -17,30 +18,30 @@ pub fn sign(
     version: &str,
     title: &str,
     key: &SigningKey,
-) -> Result<CatalogFile, String> {
+) -> Result<CatalogFile, Error> {
     for (flag, value) in [
         ("--id", catalog_id),
         ("--version", version),
         ("--title", title),
     ] {
         if value.is_empty() {
-            return Err(format!("{flag} is empty"));
+            return Err(Error::invalid(format!("{flag} is empty")));
         }
     }
     let (app_id, _, template) = coco::rendered_init_data(rendered_pod)?;
     if app_id != AppId::from(uuid::Uuid::nil()) {
-        return Err(format!(
+        return Err(Error::invalid(format!(
             "init-data names App {app_id}; render with --app-id {}",
             alpha_core::catalog::NIL_APP_ID
-        ));
+        )));
     }
     let pod = without_init_data(rendered_pod)?;
     // Re-check in case the file was edited: refuses a tagged image.
     coco::parse(pod.as_bytes())?;
     if pod_images(&pod)? != policy_images(&template)? {
-        return Err(
-            "the Pod's images are not the ones its init-data policy admits; render it again".into(),
-        );
+        return Err(Error::invalid(
+            "the Pod's images are not the ones its init-data policy admits; render it again",
+        ));
     }
     let entry = Entry {
         catalog_id: catalog_id.into(),
@@ -49,16 +50,16 @@ pub fn sign(
         template_sha256: compose_hash(&template),
         pod_sha256: compose_hash(&pod),
         resources: shape(&pod)?,
-        substitutions: Substitutions::count(&template, &pod).map_err(|e| e.to_string())?,
+        substitutions: Substitutions::count(&template, &pod).map_err(Error::other)?,
     };
-    alpha_core::catalog::sign(entry, template, pod, key).map_err(|e| e.to_string())
+    alpha_core::catalog::sign(entry, template, pod, key).map_err(Error::other)
 }
 
-fn yaml(pod: &str) -> Result<Yaml, String> {
-    serde_yaml_ng::from_str(pod).map_err(|e| format!("pod spec: {e}"))
+fn yaml(pod: &str) -> Result<Yaml, Error> {
+    serde_yaml_ng::from_str(pod).map_err(Error::yaml("pod spec"))
 }
 
-fn without_init_data(pod: &str) -> Result<String, String> {
+fn without_init_data(pod: &str) -> Result<String, Error> {
     let mut spec = yaml(pod)?;
     if let Some(Yaml::Mapping(annotations)) = spec
         .get_mut("metadata")
@@ -66,11 +67,11 @@ fn without_init_data(pod: &str) -> Result<String, String> {
     {
         annotations.remove(coco::ANNOTATION);
     }
-    serde_yaml_ng::to_string(&spec).map_err(|e| format!("pod spec: {e}"))
+    serde_yaml_ng::to_string(&spec).map_err(Error::yaml("pod spec"))
 }
 
 /// Container name to image, as the Pod declares them.
-fn pod_images(pod: &str) -> Result<BTreeMap<String, String>, String> {
+fn pod_images(pod: &str) -> Result<BTreeMap<String, String>, Error> {
     let spec = yaml(pod)?;
     ["initContainers", "containers"]
         .into_iter()
@@ -80,19 +81,19 @@ fn pod_images(pod: &str) -> Result<BTreeMap<String, String>, String> {
             let field = |key: &str| c.get(key).and_then(Yaml::as_str).map(str::to_owned);
             field("name")
                 .zip(field("image"))
-                .ok_or_else(|| "pod spec: a container has no name or image".to_owned())
+                .ok_or_else(|| Error::invalid("pod spec: a container has no name or image"))
         })
         .collect()
 }
 
 /// Container name to image, as the agent policy admits them; the pause container is not the Pod's.
-fn policy_images(template: &str) -> Result<BTreeMap<String, String>, String> {
+fn policy_images(template: &str) -> Result<BTreeMap<String, String>, Error> {
     let containers = InitData::parse(template.to_owned())
         .and_then(|i| i.containers())
-        .map_err(|e| format!("init-data: {e}"))?;
+        .map_err(Error::context("init-data"))?;
     let annotations = containers
         .as_array()
-        .ok_or("init-data: policy containers are not a list")?
+        .ok_or_else(|| Error::invalid("init-data: policy containers are not a list"))?
         .iter()
         .filter_map(|c| c.get("OCI")?.get("Annotations"));
     let mut images = BTreeMap::new();
@@ -105,7 +106,9 @@ fn policy_images(template: &str) -> Result<BTreeMap<String, String>, String> {
             field("io.kubernetes.cri.container-name"),
             field("io.kubernetes.cri.image-name"),
         ) else {
-            return Err("init-data: a policy container has no name or image".into());
+            return Err(Error::invalid(
+                "init-data: a policy container has no name or image",
+            ));
         };
         images.insert(name.to_owned(), image.to_owned());
     }
@@ -114,9 +117,11 @@ fn policy_images(template: &str) -> Result<BTreeMap<String, String>, String> {
 
 /// The TD Kata boots for the Pod: 1 vCPU and 2048 MiB plus the summed container limits. Only whole
 /// vCPUs and `Mi` or `Gi` memory are accepted, so the signed shape is exactly the TD's.
-fn shape(pod: &str) -> Result<Resources, String> {
+fn shape(pod: &str) -> Result<Resources, Error> {
     let spec = yaml(pod)?;
-    let pod_spec = spec.get("spec").ok_or("pod spec: no spec")?;
+    let pod_spec = spec
+        .get("spec")
+        .ok_or_else(|| Error::invalid("pod spec: no spec"))?;
     // Kata sizes the TD from the containers' limits only, so any other sizing would not be signed.
     let init_sized = pod_spec
         .get("initContainers")
@@ -125,12 +130,12 @@ fn shape(pod: &str) -> Result<Resources, String> {
         .flatten()
         .any(|c| c.get("resources").is_some());
     if init_sized || pod_spec.get("resources").is_some() {
-        return Err("pod spec: set resources on containers only".into());
+        return Err(Error::invalid("pod spec: set resources on containers only"));
     }
     let containers = pod_spec
         .get("containers")
         .and_then(Yaml::as_sequence)
-        .ok_or("pod spec: no spec.containers")?;
+        .ok_or_else(|| Error::invalid("pod spec: no spec.containers"))?;
     let mut shape = Resources {
         cpu: 1,
         memory_mib: 2048,
@@ -155,15 +160,15 @@ fn shape(pod: &str) -> Result<Resources, String> {
                         .or_else(|| value.strip_suffix("Mi")?.parse().ok()),
                 ),
                 _ => {
-                    return Err(format!(
+                    return Err(Error::invalid(format!(
                         "limits: {name:?}; a catalog Pod limits only cpu and memory"
-                    ));
+                    )));
                 }
             };
             *total = add.and_then(|n| total.checked_add(n)).ok_or_else(|| {
-                format!(
+                Error::invalid(format!(
                     "limits: {name:?} {value:?}; write whole vCPUs, and memory as <n>Mi or <n>Gi"
-                )
+                ))
             })?;
         }
     }
@@ -178,10 +183,10 @@ pub fn file_name(file: &CatalogFile) -> String {
     )
 }
 
-pub fn file_bytes(file: &CatalogFile) -> Result<Vec<u8>, String> {
+pub fn file_bytes(file: &CatalogFile) -> Result<Vec<u8>, Error> {
     let mut bytes = serde_json::to_value(file)
         .and_then(|value| alpha_core::jcs(&value))
-        .map_err(|e| e.to_string())?;
+        .map_err(Error::other)?;
     bytes.push(b'\n');
     Ok(bytes)
 }
@@ -207,7 +212,7 @@ mod tests {
 
     const LABELS: [&str; 3] = ["confidential-container", "1", "Confidential container"];
 
-    fn signed(pod: &str, [id, version, title]: [&str; 3]) -> Result<CatalogFile, String> {
+    fn signed(pod: &str, [id, version, title]: [&str; 3]) -> Result<CatalogFile, Error> {
         sign(pod, id, version, title, &signing_key())
     }
 
@@ -400,11 +405,11 @@ mod tests {
             (["confidential-container", "1", ""], "--title"),
         ] {
             let err = signed(&pod, labels).unwrap_err();
-            assert!(err.contains(flag), "{err}");
+            assert!(err.to_string().contains(flag), "{err}");
         }
         let other_app = rendered_pod(APP_ID.parse().unwrap());
         let err = signed(&other_app, LABELS).unwrap_err();
-        assert!(err.contains("--app-id"), "{err}");
+        assert!(err.to_string().contains("--app-id"), "{err}");
 
         let image = "public.ecr.aws/docker/library/alpine@sha256:5291449c3df73caf6ed85e649dec1b9e818b39a5d8c871e97afc13e9cd5e8fa8";
         let swapped = pod.replace(
@@ -415,9 +420,9 @@ mod tests {
             ),
         );
         let err = signed(&swapped, LABELS).unwrap_err();
-        assert!(err.contains("policy admits"), "{err}");
+        assert!(err.to_string().contains("policy admits"), "{err}");
         let tagged = pod.replace(image, "public.ecr.aws/docker/library/alpine:3");
         let err = signed(&tagged, LABELS).unwrap_err();
-        assert!(err.contains("sha256"), "{err}");
+        assert!(err.to_string().contains("sha256"), "{err}");
     }
 }

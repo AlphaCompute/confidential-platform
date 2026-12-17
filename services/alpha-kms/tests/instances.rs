@@ -108,8 +108,11 @@ async fn add_refuses_a_copy_that_attests_another_revision() {
         .await
         .unwrap_err();
 
-    assert!(message.contains("did not attest"), "{message}");
-    assert!(message.contains(&served.to_string()), "{message}");
+    assert!(message.to_string().contains("did not attest"), "{message}");
+    assert!(
+        message.to_string().contains(&served.to_string()),
+        "{message}"
+    );
 }
 
 #[tokio::test]
@@ -130,7 +133,9 @@ async fn add_refuses_a_copy_of_another_app() {
     .unwrap_err();
 
     assert!(
-        message.contains(&format!("not an Instance of App {app}")),
+        message
+            .to_string()
+            .contains(&format!("not an Instance of App {app}")),
         "{message}"
     );
 }
@@ -232,8 +237,8 @@ async fn a_deploy_fails_when_one_copy_serves_another_revision() {
     .await
     .unwrap_err();
 
-    assert!(message.contains(&stale), "{message}");
-    assert!(message.contains("did not attest"), "{message}");
+    assert!(message.to_string().contains(&stale), "{message}");
+    assert!(message.to_string().contains("did not attest"), "{message}");
 }
 
 #[tokio::test]
@@ -255,7 +260,10 @@ async fn a_deploy_reply_without_copies_is_an_error() {
         )
         .await
         .unwrap_err();
-        assert!(message.contains(&reply.to_string()), "{message}");
+        assert!(
+            message.to_string().contains(&reply.to_string()),
+            "{message}"
+        );
     }
 }
 

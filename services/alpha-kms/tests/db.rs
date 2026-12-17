@@ -1730,7 +1730,7 @@ async fn a_kata_node_takes_the_database_only_from_genesis_and_its_root() {
             &dir,
         )
     };
-    let refused = bootstrap(None).await.unwrap_err();
+    let refused = bootstrap(None).await.unwrap_err().to_string();
     assert!(refused.contains("database_password"), "{refused}");
     bootstrap(Some("genesis")).await.unwrap();
 

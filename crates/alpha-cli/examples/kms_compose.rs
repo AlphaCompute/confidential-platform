@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use alpha_core::{AppId, compose_hash};
 use serde_json::json;
 
-fn main() -> Result<(), String> {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     const USAGE: &str = "usage: kms_compose [--dev-root] <app_id> <image@sha256:…> <out_dir>";
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let dev_root = args.first().is_some_and(|a| a == "--dev-root");

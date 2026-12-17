@@ -117,7 +117,7 @@ async fn an_organization_registers_its_root_key_and_the_root_key_registers_a_sig
     let err = register(SigningKey::from_bytes(&[43u8; 32]))
         .await
         .unwrap_err();
-    assert!(err.contains("already_exists"), "{err}");
+    assert!(err.to_string().contains("already_exists"), "{err}");
 
     let signing_key = SigningKey::from_bytes(&[44u8; 32]);
     let reply = call::run(
@@ -230,11 +230,11 @@ async fn call_signs_all_five_control_routes() {
     )
     .await
     .unwrap_err();
-    assert!(err.contains("--value"), "{err}");
+    assert!(err.to_string().contains("--value"), "{err}");
     let err = run(Route::RegisterKey, &admin, json!({}), Some(b"x".to_vec()))
         .await
         .unwrap_err();
-    assert!(err.contains("only for put-secret"), "{err}");
+    assert!(err.to_string().contains("only for put-secret"), "{err}");
 
     // Route 2: the path comes from the payload.
     let reply = run(
@@ -268,7 +268,7 @@ async fn call_signs_all_five_control_routes() {
     )
     .await
     .unwrap_err();
-    assert!(err.starts_with("signature_invalid"), "{err}");
+    assert!(err.to_string().starts_with("signature_invalid"), "{err}");
 
     // A wrong context is refused by the KMS, not repaired by the CLI.
     let err = call::run(
@@ -282,7 +282,7 @@ async fn call_signs_all_five_control_routes() {
     )
     .await
     .unwrap_err();
-    assert!(err.starts_with("signature_invalid"), "{err}");
+    assert!(err.to_string().starts_with("signature_invalid"), "{err}");
     assert_eq!(h.audit("key.revoke").await.len(), 2);
 }
 
@@ -424,7 +424,7 @@ async fn bootstrap_once_never_again_then_unseal_the_second_node() {
     let err = cli_node::bootstrap(&client, &identity, pubs.clone(), None, 1, &h.dir)
         .await
         .unwrap_err();
-    assert!(err.starts_with("already_exists"), "{err}");
+    assert!(err.to_string().starts_with("already_exists"), "{err}");
     let (node2, url2, _shutdown2) = start_node(
         h.pool.clone(),
         &h.release.url,
@@ -439,7 +439,7 @@ async fn bootstrap_once_never_again_then_unseal_the_second_node() {
     let err = cli_node::bootstrap(&client2, &identity2, pubs, None, 1, &h.dir)
         .await
         .unwrap_err();
-    assert!(err.starts_with("already_exists"), "{err}");
+    assert!(err.to_string().starts_with("already_exists"), "{err}");
     assert!(node2.is_sealed());
 
     // The self-signed sealed listener is pinned by SPKI: another node's key is refused.
@@ -465,7 +465,7 @@ async fn bootstrap_once_never_again_then_unseal_the_second_node() {
     let err = cli_node::unseal(&client2, &identity2, &shares[0], &h.custodians[2], 1)
         .await
         .unwrap_err();
-    assert!(err.contains("share file"), "{err}");
+    assert!(err.to_string().contains("share file"), "{err}");
     let reply = cli_node::unseal(&client2, &identity2, &shares[0], &h.custodians[0], 1)
         .await
         .unwrap();

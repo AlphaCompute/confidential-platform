@@ -1,5 +1,6 @@
 //! `alpha call <route>`: one signed Control body, the path derived from the payload.
 
+use crate::Error;
 use std::time::SystemTime;
 
 use alpha_client::log::rfc3339;
@@ -37,10 +38,10 @@ impl Route {
     }
 }
 
-fn field<'a>(payload: &'a Value, name: &str) -> Result<&'a str, String> {
+fn field<'a>(payload: &'a Value, name: &str) -> Result<&'a str, Error> {
     payload[name]
         .as_str()
-        .ok_or_else(|| format!("payload has no {name}"))
+        .ok_or_else(|| Error::invalid(format!("payload has no {name}")))
 }
 
 /// Fills `issued_at` when the payload lacks it (and, for a secret, `content_sha256` over a fresh
@@ -54,22 +55,22 @@ pub async fn run(
     mut payload: Value,
     value: Option<&[u8]>,
     now: SystemTime,
-) -> Result<Value, String> {
+) -> Result<Value, Error> {
     let object = payload
         .as_object_mut()
-        .ok_or("payload is not a JSON object")?;
+        .ok_or_else(|| Error::invalid("payload is not a JSON object"))?;
     if route != Route::RegisterRevision && !object.contains_key("issued_at") {
         object.insert("issued_at".into(), json!(rfc3339(now)));
     }
     let salted = match (route, value) {
         (Route::PutSecret, Some(value)) => {
             if object.contains_key("content_sha256") {
-                return Err("content_sha256 is computed from --value".into());
+                return Err(Error::invalid("content_sha256 is computed from --value"));
             }
             let salted = Zeroizing::new(
                 [
                     random::<SECRET_SALT_LEN>()
-                        .map_err(|e| e.to_string())?
+                        .map_err(Error::other)?
                         .as_slice(),
                     value,
                 ]
@@ -78,18 +79,17 @@ pub async fn run(
             object.insert("content_sha256".into(), json!(sha256_label(&salted)));
             Some(salted)
         }
-        (Route::PutSecret, None) => return Err("put-secret needs --value".into()),
-        (_, Some(_)) => return Err("--value is only for put-secret".into()),
+        (Route::PutSecret, None) => return Err(Error::invalid("put-secret needs --value")),
+        (_, Some(_)) => return Err(Error::invalid("--value is only for put-secret")),
         (_, None) => None,
     };
-    let api = |e: alpha_client::Error| e.to_string();
-    let signed = sign(ctx.unwrap_or(route.context()), payload, signer.0, signer.1).map_err(api)?;
+    let signed = sign(ctx.unwrap_or(route.context()), payload, signer.0, signer.1)?;
     let (method, path, body) = match route {
         Route::RegisterRevision => (Method::POST, "/v1/revisions".to_owned(), json!(signed)),
         Route::RevokeRevision => {
             let hash: ComposeHash = field(&signed.payload, "compose_hash")?
                 .parse()
-                .map_err(|e| format!("compose_hash: {e}"))?;
+                .map_err(Error::context("compose_hash"))?;
             (
                 Method::POST,
                 format!("/v1/revisions/{hash}/revoke"),
@@ -101,8 +101,11 @@ pub async fn run(
             let body = PutSecretBody {
                 payload: signed.payload,
                 signature: signed.signature,
-                value: BASE64_URL_SAFE_NO_PAD
-                    .encode(salted.as_deref().ok_or("put-secret needs --value")?),
+                value: BASE64_URL_SAFE_NO_PAD.encode(
+                    salted
+                        .as_deref()
+                        .ok_or_else(|| Error::invalid("put-secret needs --value"))?,
+                ),
             };
             (Method::PUT, format!("/v1/secrets/{name}"), json!(body))
         }
@@ -118,14 +121,14 @@ pub async fn run(
         Route::RevokeKey => {
             let id: KeyId = field(&signed.payload, "key_id")?
                 .parse()
-                .map_err(|e| format!("key_id: {e}"))?;
+                .map_err(Error::context("key_id"))?;
             (Method::POST, format!("/v1/keys/{id}/revoke"), json!(signed))
         }
     };
     client
         .request(method, &path, Some(&body))
         .await
-        .map_err(api)
+        .map_err(Error::from)
 }
 
 /// The organization's root key, which signs its own registration because the roster does not
@@ -138,11 +141,11 @@ pub async fn root_key(
     label: &str,
     key: &SigningKey,
     now: SystemTime,
-) -> Result<Value, String> {
+) -> Result<Value, Error> {
     let spki = key
         .verifying_key()
         .to_public_key_der()
-        .map_err(|e| format!("spki: {e}"))?;
+        .map_err(Error::context("spki"))?;
     let payload = json!({
         "org_id": org_id,
         "principal_id": principal_id,
@@ -150,12 +153,11 @@ pub async fn root_key(
         "label": label,
         "issued_at": rfc3339(now),
     });
-    let api = |e: alpha_client::Error| e.to_string();
-    let signed = sign_self(context::ORG_ROOT_KEY, payload, key).map_err(api)?;
+    let signed = sign_self(context::ORG_ROOT_KEY, payload, key)?;
     client
         .request(Method::POST, "/v1/keys", Some(&json!(signed)))
         .await
-        .map_err(api)
+        .map_err(Error::from)
 }
 
 #[cfg(test)]

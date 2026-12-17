@@ -2,6 +2,7 @@
 //! `--check`, which verifies one under the compiled-in key set and prints the pins a tenant puts
 //! in its compose.
 
+use crate::Error;
 use std::time::SystemTime;
 
 use alpha_attest::PlatformDocument;
@@ -22,10 +23,10 @@ pub fn sign(
     keys: &ReleaseKeys,
     composes: &[String],
     init_data: &[String],
-) -> Result<SignedDocument, String> {
+) -> Result<SignedDocument, Error> {
     validate(&artifact, composes, init_data)?;
-    let before = platform::count_signatures(&artifact, keys).map_err(|e| e.to_string())?;
-    artifact.add_signature(key).map_err(|e| e.to_string())?;
+    let before = platform::count_signatures(&artifact, keys).map_err(Error::other)?;
+    artifact.add_signature(key).map_err(Error::other)?;
     counted_once_more(&artifact, keys, before)?;
     Ok(artifact)
 }
@@ -36,10 +37,12 @@ fn counted_once_more(
     artifact: &SignedDocument,
     keys: &ReleaseKeys,
     before: usize,
-) -> Result<(), String> {
-    let after = platform::count_signatures(artifact, keys).map_err(|e| e.to_string())?;
+) -> Result<(), Error> {
+    let after = platform::count_signatures(artifact, keys).map_err(Error::other)?;
     if after.checked_sub(before) != Some(1) {
-        return Err("the signing key is not in the release key set".into());
+        return Err(Error::invalid(
+            "the signing key is not in the release key set",
+        ));
     }
     Ok(())
 }
@@ -55,12 +58,12 @@ pub fn attach(
     keys: &ReleaseKeys,
     composes: &[String],
     init_data: &[String],
-) -> Result<SignedDocument, String> {
+) -> Result<SignedDocument, Error> {
     validate(&artifact, composes, init_data)?;
-    let before = platform::count_signatures(&artifact, keys).map_err(|e| e.to_string())?;
+    let before = platform::count_signatures(&artifact, keys).map_err(Error::other)?;
     artifact
         .attach_signature(keys, signature)
-        .map_err(|e| e.to_string())?;
+        .map_err(Error::other)?;
     counted_once_more(&artifact, keys, before)?;
     Ok(artifact)
 }
@@ -73,35 +76,35 @@ pub fn validate(
     artifact: &SignedDocument,
     composes: &[String],
     init_data: &[String],
-) -> Result<(), String> {
+) -> Result<(), Error> {
     let doc = serde_json::from_value::<PlatformDocument>(artifact.document.clone())
-        .map_err(|e| format!("document: {e}"))?;
+        .map_err(Error::context("document"))?;
     let mut supplied = Vec::new();
     for compose in composes {
         // An init-data is TOML, so it cannot pass as a compose and skip the policy check.
-        alpha_core::parse(compose.as_bytes()).map_err(|e| format!("compose: {e}"))?;
+        alpha_core::parse(compose.as_bytes()).map_err(Error::context("compose"))?;
         supplied.push(alpha_core::compose_hash(compose));
     }
     for toml in init_data {
-        let init_data = InitData::parse(toml.clone()).map_err(|e| e.to_string())?;
+        let init_data = InitData::parse(toml.clone()).map_err(Error::other)?;
         let digest = init_data.digest();
         let pinned = doc
             .kata_policy
             .as_ref()
-            .ok_or("the document pins no kata_policy for an init-data")?;
+            .ok_or_else(|| Error::invalid("the document pins no kata_policy for an init-data"))?;
         init_data
             .check_policy(pinned, &doc.kms_ca_pem)
-            .map_err(|e| format!("init-data {digest}: {e}"))?;
+            .map_err(Error::context(format!("init-data {digest}")))?;
         supplied.push(digest);
     }
     let listed: Vec<ComposeHash> = doc.kms_revisions.iter().map(|r| r.compose_hash).collect();
     if let Some(extra) = supplied.iter().find(|d| !listed.contains(d)) {
-        return Err(format!("{extra} is not in kms_revisions"));
+        return Err(Error::invalid(format!("{extra} is not in kms_revisions")));
     }
     if let Some(missing) = listed.iter().find(|d| !supplied.contains(d)) {
-        return Err(format!(
+        return Err(Error::invalid(format!(
             "kms_revisions {missing}: no compose or init-data supplied"
-        ));
+        )));
     }
     Ok(())
 }
@@ -109,14 +112,14 @@ pub fn validate(
 /// A platform document as a new artifact nobody has signed yet, anything else as
 /// `{document, signatures}`. The document is tried first: it allows unknown fields, so a field
 /// named `signatures` does not make it an artifact.
-pub fn artifact(input: Value) -> Result<SignedDocument, String> {
+pub fn artifact(input: Value) -> Result<SignedDocument, Error> {
     match serde_json::from_value::<PlatformDocument>(input.clone()) {
         Ok(_) => Ok(SignedDocument {
             document: input,
             signatures: Vec::new(),
         }),
-        Err(e) if input.get("document").is_none() => Err(format!("document: {e}")),
-        Err(_) => serde_json::from_value(input).map_err(|e| format!("artifact: {e}")),
+        Err(e) if input.get("document").is_none() => Err(Error::invalid(format!("document: {e}"))),
+        Err(_) => serde_json::from_value(input).map_err(Error::context("artifact")),
     }
 }
 
@@ -130,24 +133,28 @@ pub fn diff(
     document: &Value,
     keys: &ReleaseKeys,
     now: SystemTime,
-) -> Result<String, String> {
+) -> Result<String, Error> {
     let empty = Value::Object(Default::default());
     let version = document.get("version").and_then(Value::as_u64);
     let old = match previous {
         Some(previous) => {
-            let baseline = keys.with_threshold(1).map_err(|e| e.to_string())?;
+            let baseline = keys.with_threshold(1).map_err(Error::other)?;
             let old =
-                platform::verify(previous, &baseline, now).map_err(|e| format!("previous: {e}"))?;
+                platform::verify(previous, &baseline, now).map_err(Error::context("previous"))?;
             if version != old.version.checked_add(1) {
-                return Err(format!(
+                return Err(Error::invalid(format!(
                     "document: version must be the previous {} plus one",
                     old.version
-                ));
+                )));
             }
             &previous.document
         }
         None if version == Some(1) => &empty,
-        None => return Err("document: only version 1 can be signed without --previous".into()),
+        None => {
+            return Err(Error::invalid(
+                "document: only version 1 can be signed without --previous",
+            ));
+        }
     };
     let mut lines = Vec::new();
     changes("", Some(old), Some(document), &mut lines);
@@ -211,9 +218,9 @@ pub fn check(
     artifact: &SignedDocument,
     keys: &ReleaseKeys,
     now: SystemTime,
-) -> Result<Summary, String> {
-    let document = platform::verify(artifact, keys, now).map_err(|e| e.to_string())?;
-    alpha_channel::platform::refuse_stale(&document.issued_at, now).map_err(|e| e.to_string())?;
+) -> Result<Summary, Error> {
+    let document = platform::verify(artifact, keys, now).map_err(Error::other)?;
+    alpha_channel::platform::refuse_stale(&document.issued_at, now).map_err(Error::other)?;
     Ok(Summary {
         version: document.version,
         kms_ca_spki_sha256: ca_spki_sha256(&document.kms_ca_pem)?,
@@ -226,12 +233,12 @@ pub fn check(
 }
 
 /// `None` for the day-0 document that has no CA yet.
-pub fn ca_spki_sha256(kms_ca_pem: &str) -> Result<Option<String>, String> {
+pub fn ca_spki_sha256(kms_ca_pem: &str) -> Result<Option<String>, Error> {
     if kms_ca_pem.trim().is_empty() {
         return Ok(None);
     }
-    let der = alpha_client::tls::cert_from_pem(kms_ca_pem).map_err(|e| e.to_string())?;
-    let spki = alpha_client::tls::spki_of(&der).map_err(|e| e.to_string())?;
+    let der = alpha_client::tls::cert_from_pem(kms_ca_pem).map_err(Error::other)?;
+    let spki = alpha_client::tls::spki_of(&der).map_err(Error::other)?;
     Ok(Some(alpha_channel::sha256_label(&spki)))
 }
 
@@ -324,7 +331,7 @@ mod tests {
             &compose,
             &[],
         );
-        assert!(twice.unwrap_err().contains("already signed"));
+        assert!(twice.unwrap_err().to_string().contains("already signed"));
         let foreign = stranger.sign(&digest).to_bytes();
         assert!(attach(new(), &foreign, &keys, &compose, &[]).is_err());
         assert!(attach(new(), &foreign[..63], &keys, &compose, &[]).is_err());
@@ -354,7 +361,7 @@ mod tests {
         );
         document["signer"]["origins"][0] = json!("https://sign.example/path");
         let err = artifact(document).unwrap_err();
-        assert!(err.starts_with("document:"), "{err}");
+        assert!(err.to_string().starts_with("document:"), "{err}");
     }
 
     #[test]
@@ -388,7 +395,7 @@ mod tests {
             &[],
         )
         .unwrap_err();
-        assert!(err.contains("no compose or init-data"), "{err}");
+        assert!(err.to_string().contains("no compose or init-data"), "{err}");
         let err = sign(
             artifact(document.clone()).unwrap(),
             &key,
@@ -397,7 +404,7 @@ mod tests {
             &[],
         )
         .unwrap_err();
-        assert!(err.starts_with("compose:"), "{err}");
+        assert!(err.to_string().starts_with("compose:"), "{err}");
 
         document["kata_policy"]["rules_sha256"] = json!(format!("sha256:{}", "0".repeat(64)));
         let err = sign(
@@ -408,7 +415,7 @@ mod tests {
             &init_data,
         )
         .unwrap_err();
-        assert!(err.contains("not the pinned rules"), "{err}");
+        assert!(err.to_string().contains("not the pinned rules"), "{err}");
     }
 
     #[test]
@@ -439,7 +446,7 @@ mod tests {
             "- /version: 1\n+ /version: 2\n+ /policy/tolerated_advisories/0: \"INTEL-SA-00837\""
         );
         let err = diff(Some(&published), &v1, &keys, now()).unwrap_err();
-        assert!(err.contains("the previous 1 plus one"), "{err}");
+        assert!(err.to_string().contains("the previous 1 plus one"), "{err}");
         let mut skip = v2.clone();
         skip["version"] = json!(3);
         assert!(diff(Some(&published), &skip, &keys, now()).is_err());
@@ -449,7 +456,7 @@ mod tests {
                 .contains("+ /version: 1")
         );
         let err = diff(None, &v2, &keys, now()).unwrap_err();
-        assert!(err.contains("without --previous"), "{err}");
+        assert!(err.to_string().contains("without --previous"), "{err}");
 
         let mut v3 = v1;
         v3["version"] = json!(2);
@@ -482,7 +489,12 @@ mod tests {
         )
         .unwrap();
         let later = now() + std::time::Duration::from_hours(181 * 24);
-        assert!(check(&old, &keys, later).unwrap_err().contains("too old"));
+        assert!(
+            check(&old, &keys, later)
+                .unwrap_err()
+                .to_string()
+                .contains("too old")
+        );
         diff(Some(&old), &document(2, "", hash), &keys, later).unwrap();
     }
 
