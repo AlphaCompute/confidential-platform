@@ -254,13 +254,13 @@ pub(crate) mod tests {
         use p256::pkcs8::EncodePublicKey;
         use serde_json::Map;
 
-        pub const ORIGIN: &str = "https://localhost:8443";
+        pub(super) const ORIGIN: &str = "https://localhost:8443";
 
-        pub fn key() -> SigningKey {
+        pub(super) fn key() -> SigningKey {
             SigningKey::from_bytes((&[5u8; 32]).into()).unwrap()
         }
 
-        pub fn spki() -> Vec<u8> {
+        pub(super) fn spki() -> Vec<u8> {
             key()
                 .verifying_key()
                 .to_public_key_der()
@@ -269,7 +269,7 @@ pub(crate) mod tests {
                 .to_vec()
         }
 
-        pub fn client(digest: &[u8; 32]) -> Map<String, Value> {
+        pub(super) fn client(digest: &[u8; 32]) -> Map<String, Value> {
             json!({
                 "type": "webauthn.get", "challenge": b64(digest), "origin": ORIGIN,
                 "crossOrigin": false,
@@ -279,7 +279,7 @@ pub(crate) mod tests {
             .clone()
         }
 
-        pub fn authenticator_data(flags: u8, sign_count: u32, extensions: &[u8]) -> Vec<u8> {
+        pub(super) fn authenticator_data(flags: u8, sign_count: u32, extensions: &[u8]) -> Vec<u8> {
             [
                 Sha256::digest(b"localhost").as_slice(),
                 &[flags],
@@ -289,11 +289,11 @@ pub(crate) mod tests {
             .concat()
         }
 
-        pub fn sign(client_data_json: &[u8], authenticator_data: &[u8]) -> Signature {
+        pub(super) fn sign(client_data_json: &[u8], authenticator_data: &[u8]) -> Signature {
             key().sign(&[authenticator_data, &Sha256::digest(client_data_json)].concat())
         }
 
-        pub fn object(
+        pub(super) fn object(
             client_data_json: &[u8],
             authenticator_data: &[u8],
             signature: &Signature,
@@ -308,7 +308,7 @@ pub(crate) mod tests {
         }
 
         /// The default assertion over `digest` with the client data edited, signed as it ends up.
-        pub fn assertion(
+        pub(super) fn assertion(
             digest: &[u8; 32],
             flags: u8,
             edit: impl FnOnce(&mut Map<String, Value>),
@@ -320,7 +320,10 @@ pub(crate) mod tests {
             signed(&cdj, &ad)
         }
 
-        pub fn signed(client_data_json: &[u8], authenticator_data: &[u8]) -> SignatureObject {
+        pub(super) fn signed(
+            client_data_json: &[u8],
+            authenticator_data: &[u8],
+        ) -> SignatureObject {
             object(
                 client_data_json,
                 authenticator_data,

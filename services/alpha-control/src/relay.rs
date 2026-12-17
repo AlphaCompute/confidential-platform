@@ -36,7 +36,7 @@ struct Relay<'a> {
     key_id: Option<Uuid>,
 }
 
-pub async fn relay(
+pub(crate) async fn relay(
     State(state): State<Arc<AppState>>,
     Path((ticket, op)): Path<(String, String)>,
     headers: HeaderMap,

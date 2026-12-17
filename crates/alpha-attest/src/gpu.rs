@@ -182,15 +182,15 @@ const DEVICE_ID_OID: &str = "2.23.133.5.4.1";
 
 /// The NVIDIA opaque data types read by name.
 mod tlv {
-    pub const DRIVER_VERSION: u16 = 3;
-    pub const VBIOS_VERSION: u16 = 6;
-    pub const CHIP_SKU: u16 = 15;
-    pub const PROJECT: u16 = 17;
-    pub const PROJECT_SKU: u16 = 18;
-    pub const FWID: u16 = 20;
-    pub const OPAQUE_DATA_VERSION: u16 = 34;
-    pub const CHIP_INFO: u16 = 35;
-    pub const FEATURE_FLAG: u16 = 36;
+    pub(super) const DRIVER_VERSION: u16 = 3;
+    pub(super) const VBIOS_VERSION: u16 = 6;
+    pub(super) const CHIP_SKU: u16 = 15;
+    pub(super) const PROJECT: u16 = 17;
+    pub(super) const PROJECT_SKU: u16 = 18;
+    pub(super) const FWID: u16 = 20;
+    pub(super) const OPAQUE_DATA_VERSION: u16 = 34;
+    pub(super) const CHIP_INFO: u16 = 35;
+    pub(super) const FEATURE_FLAG: u16 = 36;
 }
 
 fn failed(what: impl Into<String>) -> AppraisalError {

@@ -48,28 +48,28 @@ use tokio_rustls::TlsAcceptor;
 use tower::ServiceExt;
 use uuid::Uuid;
 
-pub const BEARER: &str = "connect-bearer-for-tests";
-pub const CLIENT_ID: &str = "corpus-test.apps.googleusercontent.com";
-pub const CLIENT_SECRET: &str = "client-secret-for-tests";
-pub const REDIRECT_URI: &str = "https://corpus.example/oauth/google/callback";
-pub const DROPBOX_CLIENT_ID: &str = "dropbox-app-key-for-tests";
-pub const DROPBOX_CLIENT_SECRET: &str = "dropbox-app-secret-for-tests";
-pub const DROPBOX_REDIRECT_URI: &str = "https://corpus.example/oauth/dropbox/callback";
-pub const SLACK_CLIENT_ID: &str = "1234.5678";
-pub const SLACK_CLIENT_SECRET: &str = "slack-client-secret-for-tests";
-pub const FIGMA_CLIENT_ID: &str = "figma-client-id-for-tests";
-pub const FIGMA_CLIENT_SECRET: &str = "figma-client-secret-for-tests";
-pub const FIGMA_REDIRECT_URI: &str = "https://corpus.example/oauth/figma/callback";
-pub const SLACK_REDIRECT_URI: &str = "https://corpus.example/oauth/slack/callback";
-pub const HUBSPOT_CLIENT_ID: &str = "hubspot-client-id-for-tests";
-pub const HUBSPOT_CLIENT_SECRET: &str = "hubspot-client-secret-for-tests";
-pub const HUBSPOT_REDIRECT_URI: &str = "https://corpus.example/oauth/hubspot/callback";
-pub const NOTION_CLIENT_ID: &str = "notion-client-id-for-tests";
-pub const NOTION_REDIRECT_URI: &str = "https://corpus.example/oauth/notion/callback";
-pub const KEY: [u8; 32] = [9; 32];
-pub const EMAIL: &str = "member@example.com";
+pub(crate) const BEARER: &str = "connect-bearer-for-tests";
+pub(crate) const CLIENT_ID: &str = "corpus-test.apps.googleusercontent.com";
+pub(crate) const CLIENT_SECRET: &str = "client-secret-for-tests";
+pub(crate) const REDIRECT_URI: &str = "https://corpus.example/oauth/google/callback";
+pub(crate) const DROPBOX_CLIENT_ID: &str = "dropbox-app-key-for-tests";
+pub(crate) const DROPBOX_CLIENT_SECRET: &str = "dropbox-app-secret-for-tests";
+pub(crate) const DROPBOX_REDIRECT_URI: &str = "https://corpus.example/oauth/dropbox/callback";
+pub(crate) const SLACK_CLIENT_ID: &str = "1234.5678";
+pub(crate) const SLACK_CLIENT_SECRET: &str = "slack-client-secret-for-tests";
+pub(crate) const FIGMA_CLIENT_ID: &str = "figma-client-id-for-tests";
+pub(crate) const FIGMA_CLIENT_SECRET: &str = "figma-client-secret-for-tests";
+pub(crate) const FIGMA_REDIRECT_URI: &str = "https://corpus.example/oauth/figma/callback";
+pub(crate) const SLACK_REDIRECT_URI: &str = "https://corpus.example/oauth/slack/callback";
+pub(crate) const HUBSPOT_CLIENT_ID: &str = "hubspot-client-id-for-tests";
+pub(crate) const HUBSPOT_CLIENT_SECRET: &str = "hubspot-client-secret-for-tests";
+pub(crate) const HUBSPOT_REDIRECT_URI: &str = "https://corpus.example/oauth/hubspot/callback";
+pub(crate) const NOTION_CLIENT_ID: &str = "notion-client-id-for-tests";
+pub(crate) const NOTION_REDIRECT_URI: &str = "https://corpus.example/oauth/notion/callback";
+pub(crate) const KEY: [u8; 32] = [9; 32];
+pub(crate) const EMAIL: &str = "member@example.com";
 /// The compose the broker's leaf names as its Revision.
-pub const BROKER_COMPOSE: &str = r#"{"name":"alpha-broker"}"#;
+pub(crate) const BROKER_COMPOSE: &str = r#"{"name":"alpha-broker"}"#;
 const HOSTS: [&str; 10] = [
     "accounts.google.com",
     "oauth2.googleapis.com",
@@ -82,18 +82,18 @@ const HOSTS: [&str; 10] = [
     "mcp.hubspot.com",
     "mcp.notion.com",
 ];
-pub const MEDIA: &str = "https://www.googleapis.com/drive/v3/files/file-1?alt=media";
-pub const LISTING: &str = r#"{"files":[{"id":"file-1","name":"Notes"}]}"#;
-pub const SLACK_HISTORY: &str = r#"{"ok":true,"messages":[{"type":"message","user":"U2","text":"hello","ts":"1.2"}],"has_more":false}"#;
-pub const MCP_ACCEPT: &str = "application/json, text/event-stream";
-pub const MCP_TOOLS: &str = r#"{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"search_crm_objects","inputSchema":{}}]}}"#;
+pub(crate) const MEDIA: &str = "https://www.googleapis.com/drive/v3/files/file-1?alt=media";
+pub(crate) const LISTING: &str = r#"{"files":[{"id":"file-1","name":"Notes"}]}"#;
+pub(crate) const SLACK_HISTORY: &str = r#"{"ok":true,"messages":[{"type":"message","user":"U2","text":"hello","ts":"1.2"}],"has_more":false}"#;
+pub(crate) const MCP_ACCEPT: &str = "application/json, text/event-stream";
+pub(crate) const MCP_TOOLS: &str = r#"{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"search_crm_objects","inputSchema":{}}]}}"#;
 /// A header Notion's stand-in sets on every MCP reply, which the broker must not relay.
-pub const MCP_SESSION: &str = "mcp-session-id";
-pub const MCP_RESULT: &str = r#"{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"{\"results\":[{\"id\":\"101\"}]}"}],"isError":false}}"#;
-pub const DROPBOX_LISTING: &str = r#"{"entries":[{".tag":"file","name":"Notes.txt","id":"id:a1"}],"cursor":"c1","has_more":false}"#;
+pub(crate) const MCP_SESSION: &str = "mcp-session-id";
+pub(crate) const MCP_RESULT: &str = r#"{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"{\"results\":[{\"id\":\"101\"}]}"}],"isError":false}}"#;
+pub(crate) const DROPBOX_LISTING: &str = r#"{"entries":[{".tag":"file","name":"Notes.txt","id":"id:a1"}],"cursor":"c1","has_more":false}"#;
 
 /// A member: the P-256 key its browser holds.
-pub struct Member {
+pub(crate) struct Member {
     key: SigningKey,
     pub spki: Vec<u8>,
 }
@@ -105,40 +105,40 @@ impl Member {
         Member { key, spki }
     }
 
-    pub fn key_b64(&self) -> String {
+    pub(crate) fn key_b64(&self) -> String {
         use base64::Engine;
         base64::prelude::BASE64_URL_SAFE_NO_PAD.encode(&self.spki)
     }
 
-    pub fn sha256(&self) -> [u8; 32] {
+    pub(crate) fn sha256(&self) -> [u8; 32] {
         use sha2::Digest;
         sha2::Sha256::digest(&self.spki).into()
     }
 
     /// Signs a digest as WebCrypto does, `r‖s` in base64url.
-    pub fn sign(&self, digest: &[u8; 32]) -> String {
+    pub(crate) fn sign(&self, digest: &[u8; 32]) -> String {
         use base64::Engine;
         let signature: p256::ecdsa::Signature = self.key.sign(digest);
         base64::prelude::BASE64_URL_SAFE_NO_PAD.encode(signature.to_bytes())
     }
 }
 
-pub fn member() -> Member {
+pub(crate) fn member() -> Member {
     Member::from_seed(1)
 }
 
 /// The associated data a connection of `member()` to `provider` seals its refresh token under.
-pub fn aad(id: Uuid, provider: &str) -> Vec<u8> {
+pub(crate) fn aad(id: Uuid, provider: &str) -> Vec<u8> {
     alpha_broker::store::aad(id.as_bytes(), &member().spki, provider)
 }
 
-pub fn other_member() -> Member {
+pub(crate) fn other_member() -> Member {
     Member::from_seed(2)
 }
 
 /// `{document, member_key, signature}` for `fields` under the connector request context, issued
 /// at `now`.
-pub fn signed_at(key: &Member, fields: Value, now: SystemTime) -> Value {
+pub(crate) fn signed_at(key: &Member, fields: Value, now: SystemTime) -> Value {
     signed_under(alpha_core::context::CONNECTOR_REQUEST, key, fields, now)
 }
 
@@ -151,19 +151,19 @@ fn signed_under(context: &str, key: &Member, fields: Value, now: SystemTime) -> 
     })
 }
 
-pub fn signed(key: &Member, fields: Value) -> Value {
+pub(crate) fn signed(key: &Member, fields: Value) -> Value {
     signed_at(key, fields, SystemTime::now())
 }
 
 /// `sha256:<hex>` of the SPKI of `identity`'s leaf: the `aud` of a grant for it.
-pub fn aud_of(identity: &Identity) -> String {
+pub(crate) fn aud_of(identity: &Identity) -> String {
     let spki = alpha_client::tls::spki_of(&identity.chain[0]).unwrap();
     alpha_channel::sha256_label(&spki)
 }
 
 /// A grant's wire form, `base64url(JCS).base64url(r‖s)`, signed by `key` for the Instance `aud`
 /// over `connections`, issued at `issued_at` and ending at `exp`.
-pub fn grant_at(
+pub(crate) fn grant_at(
     key: &Member,
     aud: &str,
     connections: &[Uuid],
@@ -187,7 +187,7 @@ pub fn grant_at(
 }
 
 /// `grant_at` issued now for fifteen minutes.
-pub fn grant(key: &Member, aud: &str, connections: &[Uuid]) -> String {
+pub(crate) fn grant(key: &Member, aud: &str, connections: &[Uuid]) -> String {
     let now = SystemTime::now();
     grant_at(key, aud, connections, now, now + Duration::from_secs(900))
 }
@@ -268,7 +268,7 @@ fn client_of(provider: &str) -> &'static Client {
     }
 }
 
-pub fn bearer_of(headers: &HeaderMap) -> String {
+pub(crate) fn bearer_of(headers: &HeaderMap) -> String {
     headers
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
@@ -278,7 +278,7 @@ pub fn bearer_of(headers: &HeaderMap) -> String {
 }
 
 /// A fresh database per test, migrated; `None` when `DATABASE_URL` is unset.
-pub async fn fresh_database() -> Option<PgPool> {
+pub(crate) async fn fresh_database() -> Option<PgPool> {
     let admin_url = std::env::var("DATABASE_URL").ok()?;
     let admin = PgPoolOptions::new()
         .max_connections(1)
@@ -307,7 +307,7 @@ pub async fn fresh_database() -> Option<PgPool> {
 /// What the member's consent at a provider produced: the code the popup relays, and the tokens
 /// the token endpoint will issue for it.
 #[derive(Clone)]
-pub struct Consent {
+pub(crate) struct Consent {
     pub provider: &'static str,
     pub code: String,
     pub access_token: String,
@@ -320,7 +320,7 @@ pub struct Consent {
 
 /// One request that reached a provider's data API.
 #[derive(Clone, Debug)]
-pub struct DataRequest {
+pub(crate) struct DataRequest {
     pub method: Method,
     pub host: String,
     pub path: String,
@@ -329,7 +329,7 @@ pub struct DataRequest {
     pub body: Vec<u8>,
 }
 
-pub struct Fake {
+pub(crate) struct Fake {
     consents: Vec<Consent>,
     /// Every request that reached the stand-in's OAuth endpoints: path and form or query fields.
     pub requests: Vec<(String, HashMap<String, String>)>,
@@ -360,12 +360,12 @@ pub struct Fake {
 }
 
 impl Fake {
-    pub fn hits(&self, path: &str) -> usize {
+    pub(crate) fn hits(&self, path: &str) -> usize {
         self.requests.iter().filter(|(p, _)| p == path).count()
     }
 
     /// The fields of the first request that reached `path`.
-    pub fn form(&self, path: &str) -> HashMap<String, String> {
+    pub(crate) fn form(&self, path: &str) -> HashMap<String, String> {
         self.requests
             .iter()
             .find(|(p, _)| p == path)
@@ -374,7 +374,7 @@ impl Fake {
             .clone()
     }
 
-    pub fn revoked_tokens(&self) -> Vec<String> {
+    pub(crate) fn revoked_tokens(&self) -> Vec<String> {
         self.requests
             .iter()
             .filter(|(p, _)| p == "/revoke" || p == DROPBOX_REVOKE || p == SLACK_REVOKE)
@@ -382,7 +382,7 @@ impl Fake {
             .collect()
     }
 
-    pub fn refreshes(&self) -> usize {
+    pub(crate) fn refreshes(&self) -> usize {
         self.requests
             .iter()
             .filter(|(_, form)| form.get("grant_type").map(String::as_str) == Some("refresh_token"))
@@ -417,16 +417,16 @@ impl Fake {
 
 type Shared = Arc<Mutex<Fake>>;
 
-pub const DROPBOX_TOKEN: &str = "/oauth2/token";
-pub const DROPBOX_ACCOUNT: &str = "/2/users/get_current_account";
-pub const DROPBOX_REVOKE: &str = "/2/auth/token/revoke";
-pub const SLACK_TOKEN: &str = "/api/oauth.v2.access";
-pub const SLACK_IDENTITY: &str = "/api/auth.test";
-pub const SLACK_REVOKE: &str = "/api/auth.revoke";
-pub const FIGMA_TOKEN: &str = "/v1/oauth/token";
-pub const FIGMA_REFRESH: &str = "/v1/oauth/refresh";
-pub const FIGMA_ME: &str = "/v1/me";
-pub const HUBSPOT_TOKEN: &str = "/oauth/v3/token";
+pub(crate) const DROPBOX_TOKEN: &str = "/oauth2/token";
+pub(crate) const DROPBOX_ACCOUNT: &str = "/2/users/get_current_account";
+pub(crate) const DROPBOX_REVOKE: &str = "/2/auth/token/revoke";
+pub(crate) const SLACK_TOKEN: &str = "/api/oauth.v2.access";
+pub(crate) const SLACK_IDENTITY: &str = "/api/auth.test";
+pub(crate) const SLACK_REVOKE: &str = "/api/auth.revoke";
+pub(crate) const FIGMA_TOKEN: &str = "/v1/oauth/token";
+pub(crate) const FIGMA_REFRESH: &str = "/v1/oauth/refresh";
+pub(crate) const FIGMA_ME: &str = "/v1/me";
+pub(crate) const HUBSPOT_TOKEN: &str = "/oauth/v3/token";
 
 /// The `id:secret` of an HTTP Basic authorization header.
 fn basic_of(headers: &HeaderMap) -> Option<String> {
@@ -786,7 +786,7 @@ async fn mcp(State(fake): State<Shared>, uri: Uri, headers: HeaderMap, body: Byt
 }
 
 /// One JSON-RPC message as the one event of a server-sent event stream.
-pub fn sse(message: &str) -> String {
+pub(crate) fn sse(message: &str) -> String {
     format!("event: message\ndata: {message}\n\n")
 }
 
@@ -916,14 +916,14 @@ async fn data(
     }
 }
 
-pub struct FakeProviders {
+pub(crate) struct FakeProviders {
     pub state: Shared,
     pub addr: SocketAddr,
     ca_der: Vec<u8>,
 }
 
 impl FakeProviders {
-    pub async fn start() -> Self {
+    pub(crate) async fn start() -> Self {
         let ca_key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
         let mut ca_params = CertificateParams::default();
         ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
@@ -1008,7 +1008,7 @@ impl FakeProviders {
     }
 
     /// A client that reaches the providers' host names at the stand-in and trusts only its CA.
-    pub fn client(&self) -> reqwest::Client {
+    pub(crate) fn client(&self) -> reqwest::Client {
         let mut builder = reqwest::Client::builder()
             .tls_certs_only([reqwest::Certificate::from_der(&self.ca_der).unwrap()])
             .redirect(reqwest::redirect::Policy::none());
@@ -1020,12 +1020,12 @@ impl FakeProviders {
 
     /// Stands in for the member consenting at Google as `email` on the page the authorization
     /// URL opens.
-    pub fn consent(&self, challenge: &str, email: &str) -> Consent {
+    pub(crate) fn consent(&self, challenge: &str, email: &str) -> Consent {
         self.consent_on("google", challenge, &format!("subject-of-{email}"), email)
     }
 
     /// The member consenting at `provider` as the account `subject` named `email`.
-    pub fn consent_on(
+    pub(crate) fn consent_on(
         &self,
         provider: &'static str,
         challenge: &str,
@@ -1051,19 +1051,19 @@ impl FakeProviders {
         consent
     }
 
-    pub fn with<R>(&self, f: impl FnOnce(&mut Fake) -> R) -> R {
+    pub(crate) fn with<R>(&self, f: impl FnOnce(&mut Fake) -> R) -> R {
         f(&mut self.state.lock().unwrap())
     }
 }
 
 /// A CA standing in for the KMS's, and the leaves it issues.
-pub struct Ca {
+pub(crate) struct Ca {
     key: KeyPair,
     pub cert: rcgen::Certificate,
 }
 
 impl Ca {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
         let mut params = CertificateParams::default();
         params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
@@ -1071,17 +1071,17 @@ impl Ca {
         Ca { key, cert }
     }
 
-    pub fn der(&self) -> CertificateDer<'static> {
+    pub(crate) fn der(&self) -> CertificateDer<'static> {
         self.cert.der().clone()
     }
 
     /// A leaf carrying exactly `sans` as URI SANs, usable as a client and as a server.
-    pub fn leaf(&self, sans: &[String]) -> Identity {
+    pub(crate) fn leaf(&self, sans: &[String]) -> Identity {
         self.leaf_pem(sans).0
     }
 
     /// As `leaf`, with the leaf's PEM.
-    pub fn leaf_pem(&self, sans: &[String]) -> (Identity, String) {
+    pub(crate) fn leaf_pem(&self, sans: &[String]) -> (Identity, String) {
         let key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
         let mut params = CertificateParams::default();
         params.subject_alt_names = sans
@@ -1101,7 +1101,7 @@ impl Ca {
         (identity, leaf.pem())
     }
 
-    pub fn instance(&self) -> Identity {
+    pub(crate) fn instance(&self) -> Identity {
         self.leaf(&[
             format!(
                 "alphacompute://{}/{}/{}",
@@ -1115,7 +1115,7 @@ impl Ca {
 }
 
 /// A client presenting `identity` (or no certificate) and trusting only `ca` for the broker.
-pub fn instance_client(ca: &Ca, identity: Option<Identity>) -> reqwest::Client {
+pub(crate) fn instance_client(ca: &Ca, identity: Option<Identity>) -> reqwest::Client {
     let config = alpha_client::tls::client_config(
         Some(Pin::Ca(ca.der())),
         identity,
@@ -1154,7 +1154,7 @@ async fn start_broker(ca: &Ca, own: Identity, app: Router) -> SocketAddr {
     addr
 }
 
-pub struct Harness {
+pub(crate) struct Harness {
     pub state: Arc<AppState>,
     pub pool: PgPool,
     pub fake: FakeProviders,
@@ -1214,7 +1214,7 @@ fn app_state(
     })
 }
 
-pub async fn harness() -> Option<Harness> {
+pub(crate) async fn harness() -> Option<Harness> {
     let pool = fresh_database().await?;
     let fake = FakeProviders::start().await;
     let ca = Ca::new();
@@ -1259,7 +1259,7 @@ pub async fn harness() -> Option<Harness> {
     })
 }
 
-pub struct Reply {
+pub(crate) struct Reply {
     pub status: StatusCode,
     pub body: Value,
     /// Whether the body came sealed on the channel rather than as a plaintext refusal.
@@ -1267,7 +1267,7 @@ pub struct Reply {
 }
 
 /// A `/proxy` reply: the provider's bytes are not always JSON.
-pub struct Raw {
+pub(crate) struct Raw {
     pub status: StatusCode,
     pub content_type: Option<String>,
     pub headers: HeaderMap,
@@ -1275,37 +1275,37 @@ pub struct Raw {
 }
 
 impl Raw {
-    pub fn json(&self) -> Value {
+    pub(crate) fn json(&self) -> Value {
         serde_json::from_slice(&self.bytes).unwrap()
     }
 
-    pub fn code(&self) -> Value {
+    pub(crate) fn code(&self) -> Value {
         self.json()["error"]["code"].clone()
     }
 }
 
-pub fn read(connection: Uuid, url: &str) -> Value {
+pub(crate) fn read(connection: Uuid, url: &str) -> Value {
     json!({ "connection_id": connection, "method": "GET", "url": url })
 }
 
 /// A `/proxy` body posting the JSON-RPC `body` to the MCP server at `url`.
-pub fn mcp_rpc(connection: Uuid, url: &str, body: Value) -> Value {
+pub(crate) fn mcp_rpc(connection: Uuid, url: &str, body: Value) -> Value {
     json!({ "connection_id": connection, "method": "POST", "url": url, "body": body })
 }
 
-pub fn mcp_call(connection: Uuid, url: &str, tool: &str) -> Value {
+pub(crate) fn mcp_call(connection: Uuid, url: &str, tool: &str) -> Value {
     let call = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
         "params": { "name": tool, "arguments": {} } });
     mcp_rpc(connection, url, call)
 }
 
-pub fn dropbox_read(connection: Uuid, url: &str) -> Value {
+pub(crate) fn dropbox_read(connection: Uuid, url: &str) -> Value {
     json!({ "connection_id": connection, "method": "POST", "url": url })
 }
 
 /// The plaintext of a `/write`: `bytes` sent as `content_type` to `method url` on `connection`,
 /// in a document signed by `key` at `now`.
-pub fn export_at(
+pub(crate) fn export_at(
     key: &Member,
     connection: Uuid,
     method: &str,
@@ -1328,7 +1328,7 @@ pub fn export_at(
 }
 
 /// A `POST` export by `member()`.
-pub fn upload(connection: Uuid, url: &str, content_type: &str, bytes: &[u8]) -> Value {
+pub(crate) fn upload(connection: Uuid, url: &str, content_type: &str, bytes: &[u8]) -> Value {
     export_at(
         &member(),
         connection,
@@ -1342,13 +1342,13 @@ pub fn upload(connection: Uuid, url: &str, content_type: &str, bytes: &[u8]) -> 
 
 impl Harness {
     /// The broker as a restart leaves it: the same database, no channels.
-    pub fn restart(&mut self) {
+    pub(crate) fn restart(&mut self) {
         self.state = app_state(&self.pool, &self.fake, &self.own, &self.own_chain);
         self.app = router(self.state.clone());
     }
 
     /// One request through the router; fails the test if the reply carries a token or secret.
-    pub async fn send(
+    pub(crate) async fn send(
         &self,
         bearer: Option<&str>,
         method: &str,
@@ -1381,7 +1381,7 @@ impl Harness {
     }
 
     /// One plaintext request, with the connect bearer unless `bearer` says otherwise.
-    pub async fn call_as(
+    pub(crate) async fn call_as(
         &self,
         bearer: Option<&str>,
         method: &str,
@@ -1403,12 +1403,12 @@ impl Harness {
         }
     }
 
-    pub async fn call(&self, method: &str, uri: &str, body: Option<Value>) -> Reply {
+    pub(crate) async fn call(&self, method: &str, uri: &str, body: Option<Value>) -> Reply {
         self.call_as(Some(BEARER), method, uri, body).await
     }
 
     /// A handshake through `POST /channel`, checked as a page checks it.
-    pub async fn channel(&self) -> Channel {
+    pub(crate) async fn channel(&self) -> Channel {
         let (initiator, hello) = Initiator::new().unwrap();
         let reply = self
             .call(
@@ -1432,7 +1432,7 @@ impl Harness {
 
     /// Sends `frame` to `path` with the connect bearer and opens a sealed reply on `channel`;
     /// a body starting with `{` is a plaintext refusal.
-    pub async fn send_frame(
+    pub(crate) async fn send_frame(
         &self,
         channel: &Channel,
         method: &str,
@@ -1473,7 +1473,7 @@ impl Harness {
     }
 
     /// `plaintext` sealed on `channel` for `method` and `path`, sent there.
-    pub async fn sealed(
+    pub(crate) async fn sealed(
         &self,
         channel: &mut Channel,
         method: &str,
@@ -1487,14 +1487,20 @@ impl Harness {
     }
 
     /// `fields` signed by `key`, sealed on a new channel to `method path`.
-    pub async fn as_member(&self, key: &Member, method: &str, path: &str, fields: Value) -> Reply {
+    pub(crate) async fn as_member(
+        &self,
+        key: &Member,
+        method: &str,
+        path: &str,
+        fields: Value,
+    ) -> Reply {
         let mut channel = self.channel().await;
         self.sealed(&mut channel, method, path, &signed(key, fields))
             .await
     }
 
     /// Starts a connect to `provider` for `key` and returns the authorization URL's query.
-    pub async fn start(&self, provider: &str, key: &Member) -> HashMap<String, String> {
+    pub(crate) async fn start(&self, provider: &str, key: &Member) -> HashMap<String, String> {
         let reply = self
             .as_member(
                 key,
@@ -1509,7 +1515,7 @@ impl Harness {
         url.query_pairs().into_owned().collect()
     }
 
-    pub async fn finish(&self, key: &Member, code: &str, state: &str) -> Reply {
+    pub(crate) async fn finish(&self, key: &Member, code: &str, state: &str) -> Reply {
         self.as_member(
             key,
             "POST",
@@ -1519,12 +1525,12 @@ impl Harness {
         .await
     }
 
-    pub async fn list(&self, key: &Member) -> Reply {
+    pub(crate) async fn list(&self, key: &Member) -> Reply {
         self.as_member(key, "POST", "/connections", json!({ "op": "list" }))
             .await
     }
 
-    pub async fn disconnect(&self, key: &Member, id: Uuid) -> Reply {
+    pub(crate) async fn disconnect(&self, key: &Member, id: Uuid) -> Reply {
         self.as_member(
             key,
             "DELETE",
@@ -1535,11 +1541,11 @@ impl Harness {
     }
 
     /// A whole connect to Google as `email`; returns the finish reply and the consent behind it.
-    pub async fn connect(&self, key: &Member, email: &str) -> (Reply, Consent) {
+    pub(crate) async fn connect(&self, key: &Member, email: &str) -> (Reply, Consent) {
         self.connect_to("google", key, email).await
     }
 
-    pub async fn connect_to(
+    pub(crate) async fn connect_to(
         &self,
         provider: &'static str,
         key: &Member,
@@ -1550,7 +1556,7 @@ impl Harness {
     }
 
     /// A whole connect to `provider` as the account `subject` the provider names `name`.
-    pub async fn connect_as(
+    pub(crate) async fn connect_as(
         &self,
         provider: &'static str,
         key: &Member,
@@ -1567,7 +1573,7 @@ impl Harness {
 
     /// `POST path` over the real listener from `client`; fails the test if anything in the
     /// reply, headers included, carries a token or secret. `Err` when the request itself failed.
-    pub async fn post_with(
+    pub(crate) async fn post_with(
         &self,
         client: &reqwest::Client,
         bearer: Option<&str>,
@@ -1578,7 +1584,7 @@ impl Harness {
     }
 
     /// As `post_with`, with the request body sent exactly as given.
-    pub async fn post_text(
+    pub(crate) async fn post_text(
         &self,
         client: &reqwest::Client,
         bearer: Option<&str>,
@@ -1619,7 +1625,7 @@ impl Harness {
 
     /// From the attested Instance, with a grant by `member()` for its leaf over the body's
     /// connection unless the body carries a grant of its own.
-    pub async fn proxy(&self, body: &Value) -> Raw {
+    pub(crate) async fn proxy(&self, body: &Value) -> Raw {
         let mut body = body.clone();
         if let Some(fields) = body.as_object_mut()
             && !fields.contains_key("grant")
@@ -1637,13 +1643,13 @@ impl Harness {
     }
 
     /// A grant by `member()` for this harness's Instance over `connections`.
-    pub fn grant(&self, connections: &[Uuid]) -> String {
+    pub(crate) fn grant(&self, connections: &[Uuid]) -> String {
         grant(&member(), &self.aud, connections)
     }
 
     /// `plaintext` sealed to `POST /write` on a new channel. A relayed answer comes back as the
     /// provider's status, content type and bytes; a refusal as its status and error body.
-    pub async fn write(&self, plaintext: &Value) -> Raw {
+    pub(crate) async fn write(&self, plaintext: &Value) -> Raw {
         use base64::Engine;
         let mut channel = self.channel().await;
         let reply = self.sealed(&mut channel, "POST", "/write", plaintext).await;
@@ -1664,22 +1670,22 @@ impl Harness {
     }
 
     /// Nothing reached a provider's data API and no token was refreshed.
-    pub fn untouched(&self) -> bool {
+    pub(crate) fn untouched(&self) -> bool {
         self.fake.with(|f| f.data.is_empty() && f.refreshes() == 0)
     }
 
     /// A connection of `member()` to Google, made through the connect routes.
-    pub async fn connected(&self) -> (Uuid, Consent) {
+    pub(crate) async fn connected(&self) -> (Uuid, Consent) {
         self.connected_to("google").await
     }
 
-    pub async fn connected_to(&self, provider: &'static str) -> (Uuid, Consent) {
+    pub(crate) async fn connected_to(&self, provider: &'static str) -> (Uuid, Consent) {
         let (reply, consent) = self.connect_to(provider, &member(), EMAIL).await;
         assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
         (id_of(&reply), consent)
     }
 
-    pub async fn stored_token(&self, id: Uuid) -> Option<Vec<u8>> {
+    pub(crate) async fn stored_token(&self, id: Uuid) -> Option<Vec<u8>> {
         sqlx::query_scalar("select enc_refresh_token from connections where id = $1")
             .bind(id)
             .fetch_one(&self.pool)
@@ -1689,19 +1695,19 @@ impl Harness {
 }
 
 /// Nothing reached a provider, its OAuth endpoints included, while `f` ran.
-pub async fn nothing_reaches<F: Future<Output = ()>>(h: &Harness, f: F) {
+pub(crate) async fn nothing_reaches<F: Future<Output = ()>>(h: &Harness, f: F) {
     let before = h.fake.with(|f| (f.data.len(), f.requests.len()));
     f.await;
     assert_eq!(h.fake.with(|f| (f.data.len(), f.requests.len())), before);
 }
 
-pub async fn count(h: &Harness, table: &str) -> i64 {
+pub(crate) async fn count(h: &Harness, table: &str) -> i64 {
     sqlx::query_scalar(sqlx::AssertSqlSafe(format!("select count(*) from {table}")))
         .fetch_one(&h.pool)
         .await
         .unwrap()
 }
 
-pub fn id_of(reply: &Reply) -> Uuid {
+pub(crate) fn id_of(reply: &Reply) -> Uuid {
     Uuid::parse_str(reply.body["id"].as_str().unwrap()).unwrap()
 }

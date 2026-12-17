@@ -43,7 +43,7 @@ impl EventLogEntry {
 
 /// Replays rtmr0..3 from the log: every register starts at zero and is extended with
 /// `SHA-384(register ‖ digest)` by each of its events in order.
-pub fn replay(event_log: &[EventLogEntry]) -> [Measurement; 4] {
+pub(crate) fn replay(event_log: &[EventLogEntry]) -> [Measurement; 4] {
     let mut registers = [[0u8; 48]; 4];
     for entry in event_log {
         let Some(register) = registers.get_mut(entry.imr as usize) else {

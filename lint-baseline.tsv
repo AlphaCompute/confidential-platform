@@ -69,7 +69,6 @@ korsai	unwired-code	11
 rust	comments	472
 rust	suppressions	37
 rustc	missing_debug_implementations	41
-rustc	unreachable_pub	221
 rustc	unused_qualifications	14
 zizmor	artipacked	5
 zizmor	dangerous-triggers	1
