@@ -59,7 +59,6 @@ korsai	blocking-in-async	10
 korsai	bool-literal-argument	4
 korsai	field-leak	2
 korsai	inert-config-field	3
-korsai	panic-reachable-from-pub	15
 korsai	pub-without-workspace-user	7
 korsai	shim-reexport	13
 korsai	silent-error	19

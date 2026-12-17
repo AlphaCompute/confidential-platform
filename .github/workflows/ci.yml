@@ -169,14 +169,14 @@ jobs:
           tool: cargo-deny@0.22.3,typos@1.53.0,zizmor@1.33.1,biome@2.6.10
       - name: Install korsai
         env:
-          KORSAI_SHA256: 4f4683ab1dd091e16c6e407650c0f20bc964610cd0562d6b9afabd40f41f38f1
+          KORSAI_SHA256: 16442c9216d0da8e6b3df1d47df84087d75a79b12ab8cbb40cf406bd0b66ba5e
         run: |
-          curl -fsSL -o "$RUNNER_TEMP/korsai.tgz" https://github.com/PfauLabs/korsai/releases/download/v0.9.6/korsai-0.9.6-x86_64-unknown-linux-gnu.tar.gz
+          curl -fsSL -o "$RUNNER_TEMP/korsai.tgz" https://github.com/PfauLabs/korsai/releases/download/v0.9.7/korsai-0.9.7-x86_64-unknown-linux-gnu.tar.gz
           echo "$KORSAI_SHA256  $RUNNER_TEMP/korsai.tgz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/korsai.tgz" -C "$RUNNER_TEMP"
           # The bundle ships its own cargo and rustc; link only korsai so they do not shadow the toolchain.
           mkdir -p "$RUNNER_TEMP/korsai-bin"
-          ln -s "$RUNNER_TEMP/korsai-0.9.6-x86_64-unknown-linux-gnu/bin/korsai" "$RUNNER_TEMP/korsai-bin/korsai"
+          ln -s "$RUNNER_TEMP/korsai-0.9.7-x86_64-unknown-linux-gnu/bin/korsai" "$RUNNER_TEMP/korsai-bin/korsai"
           echo "$RUNNER_TEMP/korsai-bin" >> "$GITHUB_PATH"
       - name: Install actionlint
         env:
