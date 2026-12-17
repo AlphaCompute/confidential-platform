@@ -122,7 +122,7 @@ async fn public_binding(
 
 /// The SANs and the DER of the Instance leaf `url` presents under the KMS CA, refused unless the
 /// SANs name `app`.
-pub async fn app_leaf(
+pub(crate) async fn app_leaf(
     url: &str,
     app: AppId,
     kms_ca_pem: &str,

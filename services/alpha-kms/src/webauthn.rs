@@ -20,7 +20,7 @@ pub const ALGORITHM: &str = "webauthn-es256";
 const FLAG_UP: u8 = 0x01;
 const FLAG_UV: u8 = 0x04;
 
-pub fn verify(
+pub(crate) fn verify(
     spki: &[u8],
     digest: &[u8; 32],
     signature: &SignatureObject,

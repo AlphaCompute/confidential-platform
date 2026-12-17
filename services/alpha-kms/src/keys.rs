@@ -20,7 +20,7 @@ use crate::webauthn;
 
 pub type Key32 = Zeroizing<[u8; 32]>;
 
-pub fn hkdf(ikm: &[u8; 32], salt: &[u8], info: &[u8]) -> Result<Key32, ApiError> {
+pub(crate) fn hkdf(ikm: &[u8; 32], salt: &[u8], info: &[u8]) -> Result<Key32, ApiError> {
     let mut out = Zeroizing::new([0u8; 32]);
     Hkdf::<Sha256>::new(Some(salt), ikm)
         .expand(info, out.as_mut())
@@ -46,7 +46,7 @@ pub fn org_key(
     )
 }
 
-pub fn anchor_check(
+pub(crate) fn anchor_check(
     tenant_kek_root: &[u8; 32],
     org: OrgId,
     anchor_spki: &[u8],
@@ -108,7 +108,7 @@ pub fn secret_aad(id: Uuid, document: &Value) -> Result<Vec<u8>, ApiError> {
 
 pub use alpha_client::SignatureObject;
 
-pub fn verify_ed25519(spki_der: &[u8], digest: &[u8; 32], signature_b64: &str) -> bool {
+pub(crate) fn verify_ed25519(spki_der: &[u8], digest: &[u8; 32], signature_b64: &str) -> bool {
     let Ok(key) = VerifyingKey::from_public_key_der(spki_der) else {
         return false;
     };
@@ -124,7 +124,7 @@ pub fn verify_ed25519(spki_der: &[u8], digest: &[u8; 32], signature_b64: &str) -
 
 /// The algorithm the object names must be the one its key's SPKI parses as: each branch parses
 /// only its own key type, so no column records a key's kind.
-pub fn verify_signature(
+pub(crate) fn verify_signature(
     spki: &[u8],
     digest: &[u8; 32],
     signature: &SignatureObject,
@@ -153,7 +153,10 @@ pub struct KeyRow {
     pub revocation_reason: Option<String>,
 }
 
-pub async fn load_key(exec: impl PgExecutor<'_>, id: Uuid) -> Result<Option<KeyRow>, ApiError> {
+pub(crate) async fn load_key(
+    exec: impl PgExecutor<'_>,
+    id: Uuid,
+) -> Result<Option<KeyRow>, ApiError> {
     Ok(sqlx::query_as!(
         KeyRow,
         r#"select id, org_id, public_key, document, signature, registered_by_key, anchor_check, revoked_at,
@@ -333,7 +336,7 @@ fn verify_document_spki(row: &KeyRow) -> Result<(), ApiError> {
 /// A request body's signature object has the fields of its algorithm, and a wrong shape is the
 /// caller's malformed body. A stored row is never malformed: `verify_signature` refuses the same
 /// shape as an invalid signature.
-pub fn check_shape(signature: &SignatureObject) -> Result<(), ApiError> {
+pub(crate) fn check_shape(signature: &SignatureObject) -> Result<(), ApiError> {
     let webauthn_fields = (
         signature.authenticator_data.is_some(),
         signature.client_data_json.is_some(),
@@ -352,7 +355,7 @@ pub fn check_shape(signature: &SignatureObject) -> Result<(), ApiError> {
 }
 
 /// Verifies a signature object over `document` under `context` and walks the signer's chain.
-pub async fn verify_signed(
+pub(crate) async fn verify_signed(
     exec: impl PgExecutor<'_> + Copy,
     tenant_kek_root: &[u8; 32],
     signature: &SignatureObject,

@@ -70,7 +70,7 @@ impl Config {
         Self::build(|name| std::env::var(name).ok())
     }
 
-    pub fn build(get: impl Fn(&str) -> Option<String>) -> Result<Self, Error> {
+    pub(crate) fn build(get: impl Fn(&str) -> Option<String>) -> Result<Self, Error> {
         let raw =
             get("INFERENCE_URL").ok_or_else(|| Error::internal("INFERENCE_URL is required"))?;
         let url = reqwest::Url::parse(&raw)
@@ -165,7 +165,7 @@ impl IntoResponse for Error {
 
 /// An Instance's leaf, already chained to the KMS CA in the handshake, of an App in
 /// `CALLER_APPS`. A KMS node's leaf chains to the same CA but does not carry an Instance's SANs.
-pub struct AuthedCaller(pub AppId);
+pub(crate) struct AuthedCaller(pub AppId);
 
 impl FromRequestParts<Arc<AppState>> for AuthedCaller {
     type Rejection = Error;

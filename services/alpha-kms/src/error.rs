@@ -18,23 +18,23 @@ impl ApiError {
         }
     }
 
-    pub fn malformed(message: impl Into<String>) -> Self {
+    pub(crate) fn malformed(message: impl Into<String>) -> Self {
         Self::new("malformed", message)
     }
 
-    pub fn signature_invalid(message: impl Into<String>) -> Self {
+    pub(crate) fn signature_invalid(message: impl Into<String>) -> Self {
         Self::new("signature_invalid", message)
     }
 
-    pub fn not_found(message: impl Into<String>) -> Self {
+    pub(crate) fn not_found(message: impl Into<String>) -> Self {
         Self::new("not_found", message)
     }
 
-    pub fn internal(message: impl Into<String>) -> Self {
+    pub(crate) fn internal(message: impl Into<String>) -> Self {
         Self::new("internal", message)
     }
 
-    pub fn status(&self) -> StatusCode {
+    pub(crate) fn status(&self) -> StatusCode {
         match self.code {
             "signature_invalid" | "nonce_invalid" | "malformed" => StatusCode::BAD_REQUEST,
             "cert_invalid" | "token_invalid" => StatusCode::UNAUTHORIZED,
@@ -48,7 +48,7 @@ impl ApiError {
     }
 
     /// `ok` for a success, `denied` for a refusal the caller caused, `error` for our fault.
-    pub fn outcome(&self) -> &'static str {
+    pub(crate) fn outcome(&self) -> &'static str {
         if self.code == "internal" {
             "error"
         } else {
@@ -56,7 +56,7 @@ impl ApiError {
         }
     }
 
-    pub fn details(&self) -> serde_json::Value {
+    pub(crate) fn details(&self) -> serde_json::Value {
         json!({ "code": self.code, "message": self.message })
     }
 }

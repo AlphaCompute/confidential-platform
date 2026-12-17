@@ -98,7 +98,7 @@ async fn run() -> Result<(), Error> {
         usage_tasks: Default::default(),
         app_slots: Default::default(),
     });
-    let app = alpha_client::metrics::serve(router(state.clone()))
+    let (app, metrics) = alpha_client::metrics::serve(router(state.clone()))
         .await
         .map_err(|e| Error::internal(format!("metrics: {e}")))?;
 
@@ -106,10 +106,12 @@ async fn run() -> Result<(), Error> {
         .await
         .map_err(|e| Error::internal(format!("bind :{PORT}: {e}")))?;
 
-    let outcome = instance
-        .serve(listener, Clients::Kms, app, |_| refresh(runtime, &state))
-        .await
-        .map_err(|e| Error::internal(e.to_string()));
+    let outcome = tokio::select! {
+        served = instance.serve(listener, Clients::Kms, app, |_| refresh(runtime, &state)) => {
+            served.map_err(|e| Error::internal(e.to_string()))
+        }
+        stopped = metrics => Err(Error::internal(stopped.to_string())),
+    };
     state.usage_tasks.close();
     if tokio::time::timeout(USAGE_DRAIN, state.usage_tasks.wait())
         .await

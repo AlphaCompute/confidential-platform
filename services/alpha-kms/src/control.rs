@@ -29,7 +29,7 @@ use alpha_client::log::rfc3339;
 use crate::{Intermediates, Node};
 
 /// A `revisions` row with what the checks need; exactly one of `compose` and `init_data` is set.
-pub struct RevisionRow {
+pub(crate) struct RevisionRow {
     pub app_id: Uuid,
     pub org_id: Uuid,
     pub compose: Option<String>,
@@ -59,7 +59,7 @@ impl RevisionRow {
     }
 }
 
-pub async fn load_revision(
+pub(crate) async fn load_revision(
     exec: impl sqlx::PgExecutor<'_>,
     compose_hash: ComposeHash,
 ) -> Result<Option<RevisionRow>, ApiError> {
@@ -75,7 +75,7 @@ pub async fn load_revision(
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Signed {
+pub(crate) struct Signed {
     pub payload: Value,
     pub signature: SignatureObject,
 }
@@ -84,7 +84,7 @@ pub struct Signed {
 /// channel, and exactly one of the two.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct PutBody {
+pub(crate) struct PutBody {
     pub payload: Value,
     pub signature: SignatureObject,
     #[serde(default)]
@@ -274,7 +274,7 @@ pub(crate) fn check_kata_policy(
         .map_err(|e| ApiError::new(miss, e.to_string()))
 }
 
-pub async fn register_revision(
+pub(crate) async fn register_revision(
     State(node): State<Arc<Node>>,
     Body(body, request): Body<Signed>,
 ) -> Result<Json<Value>, ApiError> {
@@ -360,7 +360,7 @@ struct RevokeRevisionPayload {
     issued_at: DateTime<Utc>,
 }
 
-pub async fn revoke_revision(
+pub(crate) async fn revoke_revision(
     State(node): State<Arc<Node>>,
     Path(path_hash): Path<String>,
     Body(body, request): Body<Signed>,
@@ -407,14 +407,14 @@ pub async fn revoke_revision(
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct SecretPayload {
+pub(crate) struct SecretPayload {
     pub name: String,
     pub app_ids: Vec<AppId>,
     pub content_sha256: String,
     pub issued_at: DateTime<Utc>,
 }
 
-pub async fn put_secret(
+pub(crate) async fn put_secret(
     State(node): State<Arc<Node>>,
     Path(name): Path<String>,
     Body(
@@ -569,7 +569,7 @@ struct DeleteSecretPayload {
 
 /// The value is erased but the row stays, with the delete's `issued_at`, so a put replayed
 /// within the window is still older than what is stored.
-pub async fn delete_secret(
+pub(crate) async fn delete_secret(
     State(node): State<Arc<Node>>,
     Path(name): Path<String>,
     Body(body, request): Body<Signed>,
@@ -676,7 +676,7 @@ fn registered_spki(public_key: &str) -> Result<Vec<u8>, ApiError> {
 
 /// A missing `key_id` is the organization's root key registering itself; anything else is a
 /// key an existing one endorses.
-pub async fn register_key(
+pub(crate) async fn register_key(
     State(node): State<Arc<Node>>,
     Body(body, request): Body<Signed>,
 ) -> Result<Json<Value>, ApiError> {
@@ -829,7 +829,7 @@ struct RevokeKeyPayload {
     issued_at: DateTime<Utc>,
 }
 
-pub async fn revoke_key(
+pub(crate) async fn revoke_key(
     State(node): State<Arc<Node>>,
     Path(path_id): Path<String>,
     Body(body, request): Body<Signed>,

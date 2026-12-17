@@ -37,7 +37,7 @@ use crate::{
     sha256_label,
 };
 
-pub const VERSION: u8 = 1;
+pub(crate) const VERSION: u8 = 1;
 
 const C2S: &[u8] = b"alphacompute/inner-channel/v1 c2s";
 const S2C: &[u8] = b"alphacompute/inner-channel/v1 s2c";

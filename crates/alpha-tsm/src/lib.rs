@@ -54,6 +54,12 @@ pub enum Error {
     Agent(String),
     #[error("CCEL: {0}")]
     Ccel(&'static str),
+    #[error("{what}: {source}")]
+    Json {
+        what: &'static str,
+        #[source]
+        source: serde_json::Error,
+    },
     #[error("runtime event log: {0}")]
     RuntimeEvents(String),
     #[error("configfs-tsm: {0}")]
@@ -70,7 +76,7 @@ struct QuoteReply {
 /// One quote over `report_data`: from the guest agent's `GetQuote` when its socket exists,
 /// otherwise from configfs-tsm when the report directory exists, otherwise the agent's
 /// connect error.
-pub fn quote(report_data: &[u8; 64]) -> Result<Vec<u8>, Error> {
+pub(crate) fn quote(report_data: &[u8; 64]) -> Result<Vec<u8>, Error> {
     let socket = Path::new(DSTACK_SOCKET);
     let tsm = Path::new(TSM_REPORT_DIR);
     if !socket.exists() && tsm.is_dir() {
@@ -211,8 +217,10 @@ fn quote_from(socket: &Path, report_data: &[u8; 64]) -> Result<Vec<u8>, Error> {
         socket,
         &format!("/GetQuote?report_data=0x{}", hex::encode(report_data)),
     )?;
-    let reply: QuoteReply =
-        serde_json::from_slice(&body).map_err(|e| Error::Agent(format!("GetQuote reply: {e}")))?;
+    let reply: QuoteReply = serde_json::from_slice(&body).map_err(|source| Error::Json {
+        what: "guest agent: GetQuote reply",
+        source,
+    })?;
     hex::decode(reply.quote.trim().trim_start_matches("0x"))
         .ok()
         .filter(|quote| !quote.is_empty())
@@ -238,10 +246,14 @@ pub fn app_compose() -> Result<String, Error> {
 
 fn app_compose_from(socket: &Path) -> Result<String, Error> {
     let body = get(socket, "/Info")?;
-    let reply: InfoReply =
-        serde_json::from_slice(&body).map_err(|e| Error::Agent(format!("Info reply: {e}")))?;
-    let tcb: TcbInfo = serde_json::from_str(&reply.tcb_info)
-        .map_err(|e| Error::Agent(format!("Info tcb_info: {e}")))?;
+    let reply: InfoReply = serde_json::from_slice(&body).map_err(|source| Error::Json {
+        what: "guest agent: Info reply",
+        source,
+    })?;
+    let tcb: TcbInfo = serde_json::from_str(&reply.tcb_info).map_err(|source| Error::Json {
+        what: "guest agent: Info tcb_info",
+        source,
+    })?;
     Ok(tcb.app_compose)
 }
 
@@ -269,9 +281,8 @@ fn http_body(response: &[u8]) -> Result<Vec<u8>, Error> {
         .windows(4)
         .position(|w| w == b"\r\n\r\n")
         .ok_or_else(|| Error::Agent("response has no header".into()))?;
-    let (head, rest) = response.split_at(end);
-    let body = rest.get(4..).unwrap_or_default();
-    let head = String::from_utf8_lossy(head);
+    let head = String::from_utf8_lossy(response.get(..end).unwrap_or_default());
+    let body = response.get(end.saturating_add(4)..).unwrap_or_default();
     let mut lines = head.split("\r\n");
     let status = lines.next().unwrap_or_default();
     if !status.contains(" 200") {
@@ -407,7 +418,10 @@ fn runtime_events(text: &str) -> Result<Vec<EventLogEntry>, Error> {
         .filter(|line| !line.trim().is_empty())
         .map(|line| {
             let RuntimeEvent { event, payload } =
-                serde_json::from_str(line).map_err(|e| Error::RuntimeEvents(e.to_string()))?;
+                serde_json::from_str(line).map_err(|source| Error::Json {
+                    what: "runtime event log",
+                    source,
+                })?;
             let event_payload = BASE64_STANDARD
                 .decode(payload)
                 .map_err(|e| Error::RuntimeEvents(e.to_string()))?;

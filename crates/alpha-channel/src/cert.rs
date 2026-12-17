@@ -88,7 +88,7 @@ pub fn parse_instance_sans(sans: &[String]) -> Result<InstanceSans, Error> {
 
 /// A KMS node's leaf: `alphacompute://kms` then `urn:alphacompute:revision:sha256:<hex>`; returns
 /// the Revision, which the caller checks against its allowlist.
-pub fn parse_kms_sans(sans: &[String]) -> Result<ComposeHash, Error> {
+pub(crate) fn parse_kms_sans(sans: &[String]) -> Result<ComposeHash, Error> {
     let not_node = || Error::ForeignCertificate("the leaf is not a KMS node's".into());
     let [kms, revision] = sans else {
         return Err(not_node());

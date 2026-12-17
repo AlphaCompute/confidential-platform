@@ -51,14 +51,33 @@ Only then open the pull request against `main`.
 
 ## Lint baseline
 
-`lint-baseline.tsv` holds the count of every lint finding. `scripts/lint-ratchet.sh` measures
-the counts and compares them with the baseline. (CI)
+`scripts/lint-ratchet.sh` runs Clippy (pedantic and extra restriction lints), rustc, cargo-deny,
+typos, actionlint, zizmor, Biome and [korsai](https://github.com/PfauLabs/korsai), and counts the
+comments and suppressions. `lint-baseline.tsv` freezes the existing counts; they may only go down. (CI)
 
-- Never add `#[allow]`, `#[expect]`, `eslint-disable` or `biome-ignore`.
-- Never raise a count. The script refuses `--update` when a count rises.
-- When a count falls, run `scripts/lint-ratchet.sh --update` and commit the baseline.
-- Leave each file you touch with fewer warnings than before.
-- Remove the cause of a warning. Do not suppress it.
+A finding is a design signal. Never silence a linter.
+
+- An urge to ignore, disable, cast away or baseline a finding treats a symptom. Find the root cause.
+- A finding that looks like a false positive is evidence: the linter reads a shape that is
+  ambiguous, unsafe, duplicated or too flexible. Ask why the tool can detect it, then change the
+  design until the situation cannot occur.
+- Two rules that seem to conflict force the code into an unnatural shape. Rethink the structure
+  (split the function, narrow the type, remove the layer). Do not pick a winner.
+- Forbidden: `#[allow]`, `#[expect]`, `korsai-ignore`, `eslint-disable`, `biome-ignore`; a cast,
+  `as` conversion or `_` binding that only makes a finding go away; loosening a lint in
+  `Cargo.toml`, `clippy.toml`, `deny.toml`, `biome.json` or the script; excluding a file from a
+  linter; editing `lint-baseline.tsv` by hand.
+- A rule that is wrong for this project changes in its own pull request with the reasoning,
+  reviewed by a human. Never bypass it locally.
+
+Workflow:
+
+- A raised count fails the build. Fix the code. The script refuses `--update` when a count rises.
+- A lowered count also fails the build until you run `scripts/lint-ratchet.sh --update` and
+  commit the smaller baseline.
+- After Rust changes, run `korsai check` and fix what it reports at the cause. Its `fix` and
+  `legit_if` fields explain the shape it wants.
+- Leave each file you touch with fewer findings than before.
 - Write no comment unless the reason is not obvious from the code.
 
 ## Code

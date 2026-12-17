@@ -270,7 +270,7 @@ impl Endpoint {
 
     /// Accepts until `stop` resolves; no idle timeout, so WebSockets and long polls stay open.
     /// Open connections get at most [`DRAIN`] on a shutdown and are cut on revocation.
-    pub async fn serve(self, stop: impl Future<Output = Exit>) {
+    pub(crate) async fn serve(self, stop: impl Future<Output = Exit>) {
         let mut stop = std::pin::pin!(stop);
         let issuer = self.configs.public.as_ref().map(|(name, edge)| {
             let (edge, name, runtime) = (edge.clone(), name.clone(), self.runtime.clone());

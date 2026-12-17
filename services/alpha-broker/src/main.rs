@@ -96,19 +96,19 @@ async fn run() -> Result<(), Error> {
         responder: parking_lot::RwLock::new(channel::responder(identity)?),
         channels: Default::default(),
     });
-    let app = alpha_client::metrics::serve(router(state.clone()))
+    let (app, metrics) = alpha_client::metrics::serve(router(state.clone()))
         .await
         .map_err(|e| Error::internal(format!("metrics: {e}")))?;
 
     let listener = TcpListener::bind(("0.0.0.0", PORT))
         .await
         .map_err(|e| Error::internal(format!("bind :{PORT}: {e}")))?;
-    instance
-        .serve(listener, Clients::Kms, app, |identity| {
+    tokio::select! {
+        served = instance.serve(listener, Clients::Kms, app, |identity| {
             refresh(runtime, &state, identity)
-        })
-        .await
-        .map_err(|e| Error::internal(e.to_string()))
+        }) => served.map_err(|e| Error::internal(e.to_string())),
+        stopped = metrics => Err(Error::internal(stopped.to_string())),
+    }
 }
 
 async fn refresh(

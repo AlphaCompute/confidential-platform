@@ -43,7 +43,7 @@ impl ServerCert {
         Ok(())
     }
 
-    pub fn leaf_der(&self) -> Result<Vec<u8>, ApiError> {
+    pub(crate) fn leaf_der(&self) -> Result<Vec<u8>, ApiError> {
         Ok(self
             .0
             .read()

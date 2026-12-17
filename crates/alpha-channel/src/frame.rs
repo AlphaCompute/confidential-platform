@@ -64,11 +64,9 @@ fn open(key: &[u8; 32], nonce: [u8; 12], aad: &[u8], msg: &[u8]) -> Result<Vec<u
 }
 
 fn nonce(seq: u64, index: u32) -> [u8; 12] {
-    let mut out = [0u8; 12];
-    let (head, tail) = out.split_at_mut(8);
-    head.copy_from_slice(&seq.to_be_bytes());
-    tail.copy_from_slice(&index.to_be_bytes());
-    out
+    let [s0, s1, s2, s3, s4, s5, s6, s7] = seq.to_be_bytes();
+    let [i0, i1, i2, i3] = index.to_be_bytes();
+    [s0, s1, s2, s3, s4, s5, s6, s7, i0, i1, i2, i3]
 }
 
 fn jcs(value: serde_json::Value) -> Result<Vec<u8>, Error> {

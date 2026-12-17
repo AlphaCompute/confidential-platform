@@ -54,6 +54,21 @@ pub enum Error {
     /// A pin, a body or a reply that does not have the expected shape.
     #[error("{0}")]
     Invalid(String),
+    #[error("{what}: {source}")]
+    Context {
+        what: &'static str,
+        #[source]
+        source: Box<Error>,
+    },
+}
+
+impl Error {
+    pub(crate) fn context(what: &'static str) -> impl FnOnce(Error) -> Error {
+        move |source| Error::Context {
+            what,
+            source: Box::new(source),
+        }
+    }
 }
 
 impl From<alpha_channel::Error> for Error {
@@ -106,7 +121,7 @@ impl Error {
                 .find(|code| *code == e.code)
                 .unwrap_or("other"),
             Error::Connect(_) => "unreachable",
-            Error::Invalid(_) => "invalid",
+            Error::Invalid(_) | Error::Context { .. } => "invalid",
         }
     }
 }
@@ -191,7 +206,7 @@ pub struct Ready {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Nonce {
+pub(crate) struct Nonce {
     pub nonce: String,
     pub expires_at: String,
 }
@@ -320,14 +335,14 @@ pub struct BootstrapBody {
 /// The reply as received; `payload` is typed only after its signature has been checked.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct BootstrapReply {
+pub(crate) struct BootstrapReply {
     pub payload: Value,
     pub signature: NodeSignature,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct NodeSignature {
+pub(crate) struct NodeSignature {
     pub algorithm: String,
     pub signature: String,
 }
@@ -381,7 +396,7 @@ pub struct JoinRequest {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct JoinReply {
+pub(crate) struct JoinReply {
     pub tenant_kek_root: String,
     pub ca_key: String,
     pub ca_cert: String,
@@ -403,9 +418,8 @@ impl TryFrom<JoinReply> for Joined {
     type Error = Error;
 
     fn try_from(reply: JoinReply) -> Result<Self, Error> {
-        let field = |name: &str, text: &str| {
-            decode(name, text).map_err(|e| Error::Invalid(format!("join reply: {e}")))
-        };
+        let field =
+            |name: &str, text: &str| decode(name, text).map_err(Error::context("join reply"));
         let tenant_kek_root = field("tenant_kek_root", &reply.tenant_kek_root)?
             .as_slice()
             .try_into()

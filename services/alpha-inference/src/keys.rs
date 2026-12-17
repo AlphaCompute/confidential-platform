@@ -46,13 +46,13 @@ fn parse(token: &str) -> Option<(Uuid, Zeroizing<[u8; 32]>)> {
 }
 
 #[derive(Clone, Copy)]
-pub struct Key {
+pub(crate) struct Key {
     pub id: Uuid,
     pub org_id: Uuid,
 }
 
 #[derive(Serialize)]
-pub struct Created {
+pub(crate) struct Issued {
     pub id: Uuid,
     pub key: String,
     pub name: String,
@@ -60,19 +60,19 @@ pub struct Created {
 }
 
 #[derive(Serialize, sqlx::FromRow)]
-pub struct Listed {
+pub(crate) struct Listed {
     pub id: Uuid,
     pub name: String,
     pub created_at: DateTime<Utc>,
     pub revoked_at: Option<DateTime<Utc>>,
 }
 
-pub async fn create(
+pub(crate) async fn create(
     pool: &PgPool,
     k: &[u8; 32],
     org_id: Uuid,
     name: &str,
-) -> Result<Created, Error> {
+) -> Result<Issued, Error> {
     if name.is_empty() || name.len() > NAME_MAX {
         return Err(Error::BadRequest(format!(
             "name must be 1 to {NAME_MAX} bytes"
@@ -91,7 +91,7 @@ pub async fn create(
     .bind(tag.as_slice())
     .fetch_one(pool)
     .await?;
-    Ok(Created {
+    Ok(Issued {
         id,
         key: format!("{PREFIX}{}_{}", id.simple(), hex::encode(secret.as_slice())),
         name: name.to_owned(),
@@ -99,7 +99,7 @@ pub async fn create(
     })
 }
 
-pub async fn list(pool: &PgPool, org_id: Uuid) -> Result<Vec<Listed>, Error> {
+pub(crate) async fn list(pool: &PgPool, org_id: Uuid) -> Result<Vec<Listed>, Error> {
     Ok(sqlx::query_as(
         "select id, name, created_at, revoked_at from api_keys where org_id = $1 order by id",
     )
@@ -109,7 +109,7 @@ pub async fn list(pool: &PgPool, org_id: Uuid) -> Result<Vec<Listed>, Error> {
 }
 
 /// True when the key exists, revoked now or before.
-pub async fn revoke(pool: &PgPool, id: Uuid) -> Result<bool, Error> {
+pub(crate) async fn revoke(pool: &PgPool, id: Uuid) -> Result<bool, Error> {
     let done =
         sqlx::query("update api_keys set revoked_at = coalesce(revoked_at, now()) where id = $1")
             .bind(id)
@@ -123,7 +123,11 @@ pub async fn revoke(pool: &PgPool, id: Uuid) -> Result<bool, Error> {
 // ponytail: `revoked_at` is outside the MAC, so a database writer can revive a revoked key (but
 // never create one, which needs the `api-keys` key). Upgrade: a monotonic revocation counter in a
 // KMS Secret.
-pub async fn authenticate(pool: &PgPool, k: &[u8; 32], token: &str) -> Result<Option<Key>, Error> {
+pub(crate) async fn authenticate(
+    pool: &PgPool,
+    k: &[u8; 32],
+    token: &str,
+) -> Result<Option<Key>, Error> {
     let Some((id, secret)) = parse(token) else {
         return Ok(None);
     };

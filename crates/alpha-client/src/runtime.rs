@@ -61,25 +61,28 @@ impl RuntimeSocket {
         let (mut sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
             .await
             .map_err(|e| Error::Connect(format!("{}: {e}", self.path.display())))?;
-        tokio::spawn(conn);
         let request = Request::builder()
             .method(Method::GET)
             .uri(route)
             .header(hyper::header::HOST, "runtime")
             .body(Empty::<Bytes>::new())
             .map_err(|e| Error::Invalid(format!("request: {e}")))?;
-        let response = sender
-            .send_request(request)
-            .await
-            .map_err(|e| Error::Connect(format!("{}: {e}", self.path.display())))?;
-        let status = response.status();
-        let body = response
-            .into_body()
-            .collect()
-            .await
-            .map_err(|e| Error::Invalid(format!("body: {e}")))?
-            .to_bytes();
-        Ok((status, body))
+        let exchange = async move {
+            let response = sender
+                .send_request(request)
+                .await
+                .map_err(|e| Error::Connect(format!("{}: {e}", self.path.display())))?;
+            let status = response.status();
+            let body = response
+                .into_body()
+                .collect()
+                .await
+                .map_err(|e| Error::Invalid(format!("body: {e}")))?
+                .to_bytes();
+            Ok((status, body))
+        };
+        let (reply, _) = tokio::join!(exchange, conn);
+        reply
     }
 
     /// The Instance's identity and its current TLS key and chain.
@@ -276,16 +279,14 @@ impl Instance {
         let identity = socket
             .identity()
             .await
-            .map_err(|e| Error::Invalid(format!("identity: {e}")))?;
+            .map_err(Error::context("identity"))?;
         crate::info!(
             "attested",
             app_id = identity.app_id,
             revision = &identity.compose_hash,
         );
-        let cert = Arc::new(
-            InstanceCert::new(&identity).map_err(|e| Error::Invalid(format!("tls: {e}")))?,
-        );
-        let kms_ca = tls::kms_ca(&identity).map_err(|e| Error::Invalid(format!("kms ca: {e}")))?;
+        let cert = Arc::new(InstanceCert::new(&identity).map_err(Error::context("tls"))?);
+        let kms_ca = tls::kms_ca(&identity).map_err(Error::context("kms ca"))?;
         Ok(Self {
             socket,
             identity,

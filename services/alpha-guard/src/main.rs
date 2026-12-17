@@ -52,17 +52,19 @@ async fn run() -> Result<(), Error> {
         inference_bearer: parking_lot::RwLock::new(read_bearer(runtime).await?),
         front,
     });
-    let app = alpha_client::metrics::serve(router(state.clone()))
+    let (app, metrics) = alpha_client::metrics::serve(router(state.clone()))
         .await
         .map_err(|e| Error::internal(format!("metrics: {e}")))?;
 
     let listener = TcpListener::bind(("0.0.0.0", PORT))
         .await
         .map_err(|e| Error::internal(format!("bind :{PORT}: {e}")))?;
-    instance
-        .serve(listener, Clients::Kms, app, |_| refresh(runtime, &state))
-        .await
-        .map_err(|e| Error::internal(e.to_string()))
+    tokio::select! {
+        served = instance.serve(listener, Clients::Kms, app, |_| refresh(runtime, &state)) => {
+            served.map_err(|e| Error::internal(e.to_string()))
+        }
+        stopped = metrics => Err(Error::internal(stopped.to_string())),
+    }
 }
 
 async fn refresh(runtime: &RuntimeSocket, state: &AppState) -> Result<(), Error> {

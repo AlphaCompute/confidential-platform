@@ -14,7 +14,7 @@ use ed25519_dalek::pkcs8::EncodePublicKey;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
-pub const FORMAT: &str = "alphacompute-key/1";
+pub(crate) const FORMAT: &str = "alphacompute-key/1";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -59,7 +59,7 @@ pub enum Key {
 }
 
 impl Key {
-    pub fn from_seed(algorithm: Algorithm, seed: &[u8; 32]) -> Result<Self, String> {
+    pub(crate) fn from_seed(algorithm: Algorithm, seed: &[u8; 32]) -> Result<Self, String> {
         Ok(match algorithm {
             Algorithm::Ed25519 => Self::Ed25519(Box::new(SigningKey::from_bytes(seed))),
             Algorithm::XWing => Self::XWing(Box::new(

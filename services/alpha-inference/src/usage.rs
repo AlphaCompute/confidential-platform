@@ -20,7 +20,7 @@ const EVENT_MAX: usize = 64 * 1024;
 const INSERT_TRIES: u32 = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Tokens {
+pub(crate) struct Tokens {
     pub prompt: i64,
     pub completion: i64,
 }
@@ -39,7 +39,7 @@ fn tokens(answer: &Value) -> Option<Tokens> {
     })
 }
 
-pub struct Meter {
+pub(crate) struct Meter {
     pool: PgPool,
     tasks: TaskTracker,
     caller: Caller,
@@ -52,7 +52,7 @@ pub struct Meter {
 }
 
 impl Meter {
-    pub fn new(
+    pub(crate) fn new(
         pool: PgPool,
         tasks: TaskTracker,
         caller: Caller,
@@ -73,7 +73,7 @@ impl Meter {
         }
     }
 
-    pub fn observe(&mut self, chunk: &[u8]) {
+    pub(crate) fn observe(&mut self, chunk: &[u8]) {
         if !self.stream {
             if self.overflow {
                 return;
@@ -88,11 +88,20 @@ impl Meter {
         }
         // Only `\n` and `\r\n` line ends are framed; the bytes the caller gets are untouched.
         self.buf.extend(chunk.iter().filter(|&&b| b != b'\r'));
-        while let Some(end) = self.buf.windows(2).position(|w| w == b"\n\n") {
-            let event: Vec<u8> = self.buf.drain(..end.saturating_add(2)).collect();
-            if let Some(found) = sse_tokens(&event) {
+        let mut start = 0;
+        while let Some(end) = self
+            .buf
+            .get(start..)
+            .and_then(|rest| rest.windows(2).position(|w| w == b"\n\n"))
+        {
+            let stop = start.saturating_add(end).saturating_add(2);
+            if let Some(found) = self.buf.get(start..stop).and_then(sse_tokens) {
                 self.last = Some(found);
             }
+            start = stop;
+        }
+        if start > 0 {
+            self.buf = self.buf.get(start..).unwrap_or_default().to_vec();
         }
         if self.buf.len() > EVENT_MAX {
             self.buf.clear();
@@ -168,14 +177,14 @@ impl Drop for Meter {
 }
 
 #[derive(Serialize, sqlx::FromRow)]
-pub struct ByModel {
+pub(crate) struct ByModel {
     pub model: String,
     pub requests: i64,
     pub prompt_tokens: i64,
     pub completion_tokens: i64,
 }
 
-pub async fn of_key(pool: &PgPool, key_id: Uuid) -> Result<Vec<ByModel>, Error> {
+pub(crate) async fn of_key(pool: &PgPool, key_id: Uuid) -> Result<Vec<ByModel>, Error> {
     Ok(sqlx::query_as(
         "select model, count(*) as requests,
                 coalesce(sum(prompt_tokens), 0)::bigint as prompt_tokens,
@@ -189,14 +198,14 @@ pub async fn of_key(pool: &PgPool, key_id: Uuid) -> Result<Vec<ByModel>, Error> 
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Range {
+pub(crate) struct Range {
     pub org_id: Option<Uuid>,
     pub from: DateTime<Utc>,
     pub to: DateTime<Utc>,
 }
 
 #[derive(Serialize, sqlx::FromRow)]
-pub struct Hourly {
+pub(crate) struct Hourly {
     pub org_id: Uuid,
     pub key_id: Option<Uuid>,
     pub app_id: Option<Uuid>,
@@ -208,7 +217,7 @@ pub struct Hourly {
 }
 
 /// Sums per organization, key or App, model and hour of `started_at`, for `from <= started_at < to`.
-pub async fn hourly(pool: &PgPool, range: &Range) -> Result<Vec<Hourly>, Error> {
+pub(crate) async fn hourly(pool: &PgPool, range: &Range) -> Result<Vec<Hourly>, Error> {
     Ok(sqlx::query_as(
         "select org_id, key_id, app_id, model, date_trunc('hour', started_at, 'UTC') as hour, count(*) as requests,
                 coalesce(sum(prompt_tokens), 0)::bigint as prompt_tokens,

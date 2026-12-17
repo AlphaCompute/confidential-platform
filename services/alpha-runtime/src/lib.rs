@@ -47,7 +47,7 @@ use zeroize::Zeroizing;
 
 pub use alpha_client::runtime::{PROBE_PORT, SOCKET_PATH, TLS_PORT};
 
-pub const RENEW_BEFORE: Duration = Duration::from_secs(600);
+pub(crate) const RENEW_BEFORE: Duration = Duration::from_secs(600);
 const RETRY_AFTER: Duration = Duration::from_secs(30);
 /// A quote request lost by the host's quote service never completes; without a bound, the
 /// leaf would expire with no further attempt. Every KMS request has its own bound.
@@ -68,7 +68,7 @@ const COLLATERAL_TIMEOUT: Duration = Duration::from_secs(10);
 pub const CACHED_KEYS: usize = 64;
 
 pub const EXIT_REFUSED: i32 = 1;
-pub const EXIT_REVOKED: i32 = 78;
+pub(crate) const EXIT_REVOKED: i32 = 78;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -79,6 +79,10 @@ pub enum Error {
     Key(String),
     #[error("evidence: {0}")]
     Evidence(String),
+    #[error("evidence: app_compose: {0}")]
+    AppCompose(#[source] alpha_tsm::Error),
+    #[error("config: release keys: {0}")]
+    ReleaseKeys(#[source] alpha_channel::Error),
     #[error("kms: {0}")]
     Kms(#[from] alpha_client::Error),
     /// The KMS answered with a chain that is not ours or not under the pinned CA.
@@ -97,9 +101,9 @@ pub enum Error {
 impl Error {
     pub fn kind(&self) -> &'static str {
         match self {
-            Error::Config(_) => "config",
+            Error::Config(_) | Error::ReleaseKeys(_) => "config",
             Error::Key(_) => "key",
-            Error::Evidence(_) => "evidence",
+            Error::Evidence(_) | Error::AppCompose(_) => "evidence",
             Error::Kms(e) => e.kind(),
             Error::Certificate(_) => "certificate",
             Error::NotAttested => "not_attested",
@@ -179,7 +183,7 @@ pub fn parse_secrets(text: Option<&str>) -> Result<Secrets, Error> {
 
 /// `ALPHACOMPUTE_TLS_UPSTREAM`: `<service>:<port>`, the service a wrapped compose publishes,
 /// reached over the compose network; unset means no TLS listener.
-pub fn parse_upstream(text: Option<&str>) -> Result<Option<String>, Error> {
+pub(crate) fn parse_upstream(text: Option<&str>) -> Result<Option<String>, Error> {
     let Some(text) = text else {
         return Ok(None);
     };
@@ -199,7 +203,10 @@ pub fn parse_upstream(text: Option<&str>) -> Result<Option<String>, Error> {
 
 /// `ALPHACOMPUTE_TLS_CALLER_APPS`: comma-separated App ids whose Instance leaves alone may open
 /// the Endpoint; unset or empty admits any client.
-pub fn parse_callers(text: Option<&str>, upstream: Option<&str>) -> Result<Vec<AppId>, Error> {
+pub(crate) fn parse_callers(
+    text: Option<&str>,
+    upstream: Option<&str>,
+) -> Result<Vec<AppId>, Error> {
     let refused = |m: String| Error::Config(format!("ALPHACOMPUTE_TLS_CALLER_APPS: {m}"));
     let callers = list(text.unwrap_or_default())
         .map(|s| {
@@ -215,7 +222,10 @@ pub fn parse_callers(text: Option<&str>, upstream: Option<&str>) -> Result<Vec<A
 
 /// `ALPHACOMPUTE_TLS_UPSTREAM_READY`: the upstream's own readiness path, such as vLLM's
 /// `/health`; set, [`PROBE_PORT`]'s `GET /ready` also requires it to answer.
-pub fn parse_ready(text: Option<&str>, upstream: Option<&str>) -> Result<Option<String>, Error> {
+pub(crate) fn parse_ready(
+    text: Option<&str>,
+    upstream: Option<&str>,
+) -> Result<Option<String>, Error> {
     let Some(text) = text else {
         return Ok(None);
     };
@@ -255,7 +265,7 @@ pub struct InferenceFront {
 }
 
 /// `ALPHACOMPUTE_INFERENCE_URL` and `ALPHACOMPUTE_INFERENCE_REVISIONS`, both or neither.
-pub fn parse_inference(
+pub(crate) fn parse_inference(
     url: Option<&str>,
     revisions: Option<&str>,
 ) -> Result<Option<InferenceFront>, Error> {
@@ -323,8 +333,7 @@ impl KmsRevisions {
                             "ALPHACOMPUTE_PLATFORM_MIN_VERSION is not a version from 1".into(),
                         )
                     })?;
-                let keys = alpha_client::platform::release_keys()
-                    .map_err(|e| Error::Config(format!("release keys: {e}")))?;
+                let keys = alpha_client::platform::release_keys().map_err(Error::ReleaseKeys)?;
                 Ok(Self::Document {
                     url: url.to_owned(),
                     min_version,
@@ -438,7 +447,7 @@ fn list(text: &str) -> impl Iterator<Item = &str> {
 
 /// Writes `value` to `dir/name` whole: a 0444 temp file in the same directory renamed over the
 /// name. A file already holding `value` is left alone; `dir` is never created.
-pub fn write_secret(dir: &Path, name: &str, value: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_secret(dir: &Path, name: &str, value: &[u8]) -> std::io::Result<()> {
     let path = dir.join(name);
     if std::fs::read(&path)
         .map(Zeroizing::new)
@@ -535,7 +544,7 @@ fn read_under_limit(reader: impl Read) -> Result<String, String> {
 }
 
 /// How long to wait before renewing: ten minutes before `not_after`, or at once if that has passed.
-pub fn renewal_delay(not_after: SystemTime, now: SystemTime) -> Duration {
+pub(crate) fn renewal_delay(not_after: SystemTime, now: SystemTime) -> Duration {
     not_after
         .duration_since(now)
         .unwrap_or_default()
@@ -607,7 +616,7 @@ impl Runtime {
         }))
     }
 
-    pub fn now(&self) -> SystemTime {
+    pub(crate) fn now(&self) -> SystemTime {
         (self.clock)()
     }
 
@@ -650,7 +659,7 @@ impl Runtime {
     }
 
     /// The closed code of the last attestation's error, `None` once one succeeded.
-    pub fn attest_error(&self) -> Option<&'static str> {
+    pub(crate) fn attest_error(&self) -> Option<&'static str> {
         *self.attest_error.lock()
     }
 
@@ -840,7 +849,7 @@ impl Runtime {
     }
 
     /// From the KMS over mTLS with the current leaf, cached with it.
-    pub async fn secret(&self, name: &str) -> Result<Secret, Error> {
+    pub(crate) async fn secret(&self, name: &str) -> Result<Secret, Error> {
         let attested = self.attested().ok_or(Error::NotAttested)?;
         if let Some(secret) = attested.secrets.lock().get(name) {
             return Ok(secret.clone());
@@ -859,7 +868,7 @@ impl Runtime {
 
     /// The App's key for `purpose`, derived by the KMS over mTLS with the current leaf, cached
     /// with it.
-    pub async fn key(&self, purpose: &str) -> Result<DerivedKey, Error> {
+    pub(crate) async fn key(&self, purpose: &str) -> Result<DerivedKey, Error> {
         let attested = self.attested().ok_or(Error::NotAttested)?;
         if let Some(key) = attested.keys.lock().get(purpose) {
             return Ok(key.clone());

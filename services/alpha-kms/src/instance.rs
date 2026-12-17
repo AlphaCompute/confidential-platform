@@ -34,14 +34,14 @@ use alpha_client::log::rfc3339;
 
 use crate::{Node, certs};
 
-pub const NONCE_MAX_AGE: Duration = Duration::from_secs(300);
+pub(crate) const NONCE_MAX_AGE: Duration = Duration::from_secs(300);
 
 pub(crate) fn unix(now: SystemTime) -> u64 {
     now.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
 }
 
 /// `ts(8, BE) ‖ HMAC-SHA256(node_nonce_key, ts)[0..24]`.
-pub fn mint_nonce(key: &[u8; 32], now: SystemTime) -> Result<[u8; 32], ApiError> {
+pub(crate) fn mint_nonce(key: &[u8; 32], now: SystemTime) -> Result<[u8; 32], ApiError> {
     let ts = unix(now).to_be_bytes();
     let mut mac = Hmac::<Sha256>::new_from_slice(key)
         .map_err(|e| ApiError::internal(format!("hmac: {e}")))?;
@@ -76,7 +76,7 @@ pub fn check_nonce(key: &[u8; 32], nonce: &[u8; 32], now: SystemTime) -> Result<
     Ok(())
 }
 
-pub async fn nonce(State(node): State<Arc<Node>>) -> Result<Json<Value>, ApiError> {
+pub(crate) async fn nonce(State(node): State<Arc<Node>>) -> Result<Json<Value>, ApiError> {
     let now = node.now();
     let nonce = mint_nonce(&node.nonce_key, now)?;
     Ok(Json(json!({
@@ -87,14 +87,14 @@ pub async fn nonce(State(node): State<Arc<Node>>) -> Result<Json<Value>, ApiErro
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct AttestRequest {
+pub(crate) struct AttestRequest {
     pub runtime_pubkey: String,
     pub nonce: String,
     /// Kept as received, because `evidence_sha256` hashes these bytes; parsed as [`InstanceEvidence`].
     pub evidence: Value,
 }
 
-pub fn decode32(field: &str, text: &str) -> Result<[u8; 32], ApiError> {
+pub(crate) fn decode32(field: &str, text: &str) -> Result<[u8; 32], ApiError> {
     BASE64_URL_SAFE_NO_PAD
         .decode(text)
         .ok()
@@ -104,7 +104,7 @@ pub fn decode32(field: &str, text: &str) -> Result<[u8; 32], ApiError> {
 
 /// The last appraisal step, on every attestation and every Instance call: the Revision's signature and
 /// the signer's chain, from the row as it is now.
-pub async fn verify_revision(
+pub(crate) async fn verify_revision(
     exec: impl sqlx::PgExecutor<'_> + Copy,
     tenant_kek_root: &[u8; 32],
     compose_hash: ComposeHash,
@@ -147,7 +147,7 @@ pub async fn verify_revision(
 
 /// [`verify_revision`] and, for an init-data, its agent policy under `doc`: what a Revision
 /// passes before a leaf or a KBS token. Returns the init-data.
-pub async fn appraise_revision(
+pub(crate) async fn appraise_revision(
     exec: impl sqlx::PgExecutor<'_> + Copy,
     tenant_kek_root: &[u8; 32],
     compose_hash: ComposeHash,
@@ -171,7 +171,7 @@ pub async fn appraise_revision(
     Ok(Some(init_data))
 }
 
-pub async fn attest(
+pub(crate) async fn attest(
     State(node): State<Arc<Node>>,
     Body(request, _): Body<AttestRequest>,
 ) -> Result<Json<Value>, ApiError> {
@@ -333,7 +333,7 @@ async fn attest_inner(
     Ok((leaf_der, result))
 }
 
-pub async fn get_secret(
+pub(crate) async fn get_secret(
     State(node): State<Arc<Node>>,
     Path(name): Path<String>,
     Extension(peer): Extension<PeerCerts>,
@@ -368,7 +368,7 @@ pub async fn get_secret(
     result.map(Json)
 }
 
-pub struct Released {
+pub(crate) struct Released {
     pub value: Zeroizing<Vec<u8>>,
     pub content_sha256: String,
     pub issued_at: DateTime<Utc>,
@@ -409,7 +409,7 @@ async fn get_secret_inner(
 
 /// The Secret `name` of `org_id` for `app_id`, once its signed document is checked again as it
 /// is now. The caller has checked the Revision.
-pub async fn release_secret(
+pub(crate) async fn release_secret(
     node: &Node,
     tenant_kek_root: &[u8; 32],
     signer: Option<&Signer>,
@@ -481,12 +481,12 @@ pub async fn release_secret(
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct DeriveRequest {
+pub(crate) struct DeriveRequest {
     pub purpose: String,
 }
 
 /// The body is parsed here rather than by an extractor so that a malformed one is audited too.
-pub async fn derive_key(
+pub(crate) async fn derive_key(
     State(node): State<Arc<Node>>,
     Extension(peer): Extension<PeerCerts>,
     body: Bytes,
