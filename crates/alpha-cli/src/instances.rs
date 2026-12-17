@@ -1,5 +1,6 @@
 //! `alpha instances`: an App's copies through shroud-go, under the organization's API key.
 
+use crate::Error;
 use std::time::{Duration, Instant};
 
 use alpha_client::Probe;
@@ -26,7 +27,7 @@ pub async fn wait_for_attestation(
     kms_ca_pem: &str,
     expected: ComposeHash,
     deadline: Duration,
-) -> Result<Value, String> {
+) -> Result<Value, Error> {
     let started = Instant::now();
     loop {
         let last = match alpha_client::probe_instance(
@@ -49,14 +50,14 @@ pub async fn wait_for_attestation(
                 format!("another Revision is still serving: {}", sans.compose_hash)
             }
             Ok(Probe::Silent(why)) => why,
-            Err(e) => return Err(format!("probe: {e}")),
+            Err(e) => return Err(Error::context("probe")(e)),
         };
         if started.elapsed() >= deadline {
-            return Err(format!(
+            return Err(Error::invalid(format!(
                 "{url} did not attest under {expected} within {}s: {last}. The reason a KMS \
                  refused, if it did, is in the Instance's log",
                 deadline.as_secs()
-            ));
+            )));
         }
         tokio::time::sleep(POLL).await;
     }
@@ -71,10 +72,10 @@ pub(crate) async fn shroud_call(
     method: Method,
     path: &str,
     body: Option<Value>,
-) -> Result<Value, String> {
+) -> Result<Value, Error> {
     let http = alpha_client::http()
         .build()
-        .map_err(|e| format!("http client: {e}"))?;
+        .map_err(Error::context("http client"))?;
     let mut request = http
         .request(
             method,
@@ -84,23 +85,22 @@ pub(crate) async fn shroud_call(
     if let Some(body) = body {
         request = request.json(&body);
     }
-    let response = request
-        .send()
-        .await
-        .map_err(|e| format!("shroud-go: {e}"))?;
+    let response = request.send().await.map_err(Error::context("shroud-go"))?;
     let status = response.status();
     let bytes = alpha_client::read_capped(response, SHROUD_REPLY_CAP)
         .await
-        .map_err(|e| format!("shroud-go {path}: {e}"))?;
+        .map_err(|e| Error::invalid(format!("shroud-go {path}: {e}")))?;
     let body = serde_json::from_slice(&bytes)
         .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into_owned()));
     if !status.is_success() {
-        return Err(format!("shroud-go {path}: {status}: {body}"));
+        return Err(Error::invalid(format!(
+            "shroud-go {path}: {status}: {body}"
+        )));
     }
     Ok(body)
 }
 
-pub async fn list(shroud: &Shroud, app: AppId) -> Result<Value, String> {
+pub async fn list(shroud: &Shroud, app: AppId) -> Result<Value, Error> {
     shroud_call(
         shroud,
         Method::GET,
@@ -117,7 +117,7 @@ pub async fn add(
     app: AppId,
     resources: Option<Value>,
     wait: Option<(Duration, &str)>,
-) -> Result<Value, String> {
+) -> Result<Value, Error> {
     let body = resources.map_or_else(|| json!({}), |r| json!({ "resources": r }));
     let path = format!("/v1/apps/{app}/instances");
     let instance = shroud_call(shroud, Method::POST, &path, Some(body)).await?;
@@ -125,19 +125,22 @@ pub async fn add(
         return Ok(instance);
     };
     let field = |name: &str| {
-        instance
-            .get(name)
-            .and_then(Value::as_str)
-            .ok_or_else(|| format!("shroud-go {path}: no {name} to wait on in {instance}"))
+        instance.get(name).and_then(Value::as_str).ok_or_else(|| {
+            Error::invalid(format!(
+                "shroud-go {path}: no {name} to wait on in {instance}"
+            ))
+        })
     };
     let expected: ComposeHash = field("compose_hash")?
         .parse()
-        .map_err(|e| format!("shroud-go {path}: compose_hash: {e}"))?;
+        .map_err(Error::context(format!("shroud-go {path}: compose_hash")))?;
     let attested = wait_for_attestation(field("url")?, kms_ca_pem, expected, deadline).await?;
     // The Revision came from shroud-go too, so only the leaf's App tells this copy apart from
     // another App's Instance.
     if attested.get("app_id").and_then(Value::as_str) != Some(app.to_string().as_str()) {
-        return Err(format!("{attested} is not an Instance of App {app}"));
+        return Err(Error::invalid(format!(
+            "{attested} is not an Instance of App {app}"
+        )));
     }
     Ok(json!({ "instance": instance, "attested": attested }))
 }
@@ -150,7 +153,7 @@ pub async fn stop(
     instance: Uuid,
     force: bool,
     drain_seconds: Option<u64>,
-) -> Result<Value, String> {
+) -> Result<Value, Error> {
     let query = match (force, drain_seconds) {
         (true, _) => "?force=true".to_owned(),
         (false, Some(seconds)) => format!("?drain_seconds={seconds}"),

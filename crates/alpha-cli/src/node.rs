@@ -2,6 +2,7 @@
 //! [`verify_node`] is the whole decision, pure over its arguments; the two commands only
 //! move bytes once it has said yes.
 
+use crate::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -43,16 +44,16 @@ pub(crate) fn verify_node(
     remembered_version: Option<u64>,
     collateral: &Collateral,
     now: SystemTime,
-) -> Result<NodeIdentity, String> {
+) -> Result<NodeIdentity, Error> {
     if let Some(remembered) = remembered_version
         && doc.version < remembered
     {
-        return Err(format!(
+        return Err(Error::invalid(format!(
             "platform document version {} is below the remembered {remembered}",
             doc.version
-        ));
+        )));
     }
-    let runtime_spki = evidence.runtime_spki().map_err(|e| e.to_string())?;
+    let runtime_spki = evidence.runtime_spki().map_err(Error::other)?;
     evidence
         .evidence
         .appraise(
@@ -63,9 +64,11 @@ pub(crate) fn verify_node(
             collateral,
             now,
         )
-        .map_err(|e| format!("{}: {e}", e.code()))?;
+        .map_err(|e| Error::context(e.code())(e))?;
     if server_spki != runtime_spki {
-        return Err("server TLS key is not the attested runtime_pubkey".into());
+        return Err(Error::invalid(
+            "server TLS key is not the attested runtime_pubkey",
+        ));
     }
     Ok(NodeIdentity {
         runtime_spki,
@@ -80,14 +83,14 @@ pub async fn attested_node(
     doc: &PlatformDocument,
     remembered_version: Option<u64>,
     now: SystemTime,
-) -> Result<(NodeIdentity, Client), String> {
-    let nonce = random::<32>().map_err(|e| e.to_string())?;
+) -> Result<(NodeIdentity, Client), Error> {
+    let nonce = random::<32>().map_err(Error::other)?;
     let (evidence, server_spki) = fetch_node_evidence(endpoint, &nonce)
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(Error::other)?;
     let collateral = alpha_attest::fetch_collateral(pccs_url, evidence.evidence.quote())
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(Error::other)?;
     let identity = verify_node(
         &evidence,
         &nonce,
@@ -101,7 +104,7 @@ pub async fn attested_node(
         vec![endpoint.to_owned()],
         Pin::Spki(identity.runtime_spki.clone()),
     )
-    .map_err(|e| e.to_string())?;
+    .map_err(Error::other)?;
     Ok((identity, client))
 }
 
@@ -119,26 +122,29 @@ pub struct ShareFile {
 }
 
 impl ShareFile {
-    pub fn read(path: &Path) -> Result<Self, String> {
-        let text = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    pub fn read(path: &Path) -> Result<Self, Error> {
+        let text = fs::read(path).map_err(Error::io(path))?;
         let file: Self =
-            serde_json::from_slice(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+            serde_json::from_slice(&text).map_err(Error::json(path.display().to_string()))?;
         if file.format != SHARE_FORMAT {
-            return Err(format!("share file: unsupported format {:?}", file.format));
+            return Err(Error::invalid(format!(
+                "share file: unsupported format {:?}",
+                file.format
+            )));
         }
         Ok(file)
     }
 
-    pub(crate) fn write(&self, path: &Path) -> Result<(), String> {
-        let text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())? + "\n";
-        fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))
+    pub(crate) fn write(&self, path: &Path) -> Result<(), Error> {
+        let text = serde_json::to_string_pretty(self).map_err(Error::other)? + "\n";
+        fs::write(path, text).map_err(Error::io(path))
     }
 
-    fn aad(&self) -> Result<[u8; 32], String> {
+    fn aad(&self) -> Result<[u8; 32], Error> {
         self.kms_node_spki_sha256
             .strip_prefix("sha256:")
             .and_then(alpha_core::hex_bytes)
-            .ok_or_else(|| "share file: kms_node_spki_sha256 is not sha256:<hex>".into())
+            .ok_or_else(|| Error::invalid("share file: kms_node_spki_sha256 is not sha256:<hex>"))
     }
 }
 
@@ -152,7 +158,7 @@ pub async fn bootstrap(
     database_password: Option<String>,
     doc_version: u64,
     out_dir: &Path,
-) -> Result<Value, String> {
+) -> Result<Value, Error> {
     let body = BootstrapBody {
         custodians,
         database_password,
@@ -161,18 +167,18 @@ pub async fn bootstrap(
         &node.xwing,
         INFO_NODE_BOOTSTRAP,
         &node.aad(),
-        &serde_json::to_vec(&body).map_err(|e| e.to_string())?,
+        &serde_json::to_vec(&body).map_err(Error::other)?,
     )
-    .map_err(|e| e.to_string())?;
+    .map_err(Error::other)?;
     let payload = client
         .bootstrap(&BootstrapRequest { body_hpke }, &node.runtime_spki)
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(Error::other)?;
     if payload.shares_hpke.len() != 3 {
-        return Err(format!(
+        return Err(Error::invalid(format!(
             "bootstrap reply: {} shares instead of 3",
             payload.shares_hpke.len()
-        ));
+        )));
     }
     let mut paths: Vec<PathBuf> = Vec::new();
     for (i, share_hpke) in (1..).zip(payload.shares_hpke) {
@@ -201,12 +207,12 @@ pub async fn unseal(
     share_path: &Path,
     custodian: &alpha_crypto::PrivateKey,
     doc_version: u64,
-) -> Result<UnsealReply, String> {
+) -> Result<UnsealReply, Error> {
     let mut file = ShareFile::read(share_path)?;
     let share = alpha_crypto::open(custodian, INFO_UNSEAL_SHARE, &file.aad()?, &file.share_hpke)
-        .map_err(|e| format!("share file: {e}"))?;
+        .map_err(Error::context("share file"))?;
     let share_hpke = alpha_crypto::seal(&node.xwing, INFO_UNSEAL_SHARE, &node.aad(), &share)
-        .map_err(|e| e.to_string())?;
+        .map_err(Error::other)?;
     if doc_version > file.platform_document_version {
         file.platform_document_version = doc_version;
         file.write(share_path)?;
@@ -214,7 +220,7 @@ pub async fn unseal(
     client
         .unseal(&UnsealRequest { share_hpke })
         .await
-        .map_err(|e| e.to_string())
+        .map_err(Error::other)
 }
 
 #[cfg(test)]
@@ -273,7 +279,7 @@ mod tests {
         evidence: &NodeEvidence,
         server_spki: &[u8],
         remembered: Option<u64>,
-    ) -> Result<NodeIdentity, String> {
+    ) -> Result<NodeIdentity, Error> {
         verify_node(
             evidence,
             &c.nonce,
@@ -302,14 +308,17 @@ mod tests {
         let mut evidence = c.evidence.clone();
         evidence.xwing_pubkey = alpha_crypto::PrivateKey::generate().unwrap().public();
         let err = verify(&c, &evidence, &spki, None).unwrap_err();
-        assert!(err.starts_with("attestation_failed"), "{err}");
+        assert!(err.to_string().starts_with("attestation_failed"), "{err}");
         let err = verify(&c, &c.evidence, &spki, Some(2)).unwrap_err();
-        assert!(err.contains("below the remembered 2"), "{err}");
+        assert!(err.to_string().contains("below the remembered 2"), "{err}");
         let err = verify(&c, &c.evidence, b"someone else's key", None).unwrap_err();
-        assert!(err.contains("not the attested runtime_pubkey"), "{err}");
+        assert!(
+            err.to_string().contains("not the attested runtime_pubkey"),
+            "{err}"
+        );
         c.doc.kms_revisions.clear();
         let err = verify(&c, &c.evidence, &spki, None).unwrap_err();
-        assert!(err.starts_with("attestation_unknown"), "{err}");
+        assert!(err.to_string().starts_with("attestation_unknown"), "{err}");
     }
 
     /// A real Kata quote is appraised as Kata evidence, and one bound to an Instance key
@@ -342,7 +351,8 @@ mod tests {
         )
         .unwrap_err();
         assert!(
-            err.starts_with("attestation_failed") && err.contains("report_data"),
+            err.to_string().starts_with("attestation_failed")
+                && err.to_string().contains("report_data"),
             "{err}"
         );
     }

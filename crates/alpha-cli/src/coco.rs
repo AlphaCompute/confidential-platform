@@ -4,6 +4,7 @@
 
 pub mod measure;
 
+use crate::Error;
 use std::fs;
 use std::io::{Read, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
@@ -100,11 +101,11 @@ pub struct Rendered {
     pub pod: String,
 }
 
-pub fn parse(bytes: &[u8]) -> Result<Pod, String> {
+pub fn parse(bytes: &[u8]) -> Result<Pod, Error> {
     let Yaml::Mapping(mut spec) =
-        serde_yaml_ng::from_slice(bytes).map_err(|e| format!("pod spec: {e}; fix the YAML"))?
+        serde_yaml_ng::from_slice(bytes).map_err(Error::yaml("pod spec"))?
     else {
-        return Err("pod spec: not a mapping; write one Pod".into());
+        return Err(Error::invalid("pod spec: not a mapping; write one Pod"));
     };
     let template = template_mut(&mut spec)?;
     if template
@@ -113,30 +114,32 @@ pub fn parse(bytes: &[u8]) -> Result<Pod, String> {
         .and_then(|a| a.get(ANNOTATION))
         .is_some()
     {
-        return Err(format!(
+        return Err(Error::invalid(format!(
             "pod spec: already carries {ANNOTATION}; render the tenant's own spec"
-        ));
+        )));
     }
     let Some(Yaml::Mapping(pod)) = template.get_mut("spec") else {
-        return Err("pod spec: no spec mapping".into());
+        return Err(Error::invalid("pod spec: no spec mapping"));
     };
     // The rules accept HOSTNAME only as the sandbox name, which the host chooses.
     if pod.get("hostname").is_some() {
-        return Err("spec.hostname: remove it; the pod's hostname is its name".into());
+        return Err(Error::invalid(
+            "spec.hostname: remove it; the pod's hostname is its name",
+        ));
     }
     for list in ["initContainers", "containers"] {
         let containers = match pod.get(list) {
             None => &[][..],
             Some(Yaml::Sequence(containers)) => containers,
-            Some(_) => return Err(format!("spec.{list}: not a list")),
+            Some(_) => return Err(Error::invalid(format!("spec.{list}: not a list"))),
         };
         for container in containers {
             if env_entries(container.get("env"))
                 .any(|e| e.get("name").and_then(Yaml::as_str) == Some("HOSTNAME"))
             {
-                return Err(format!(
+                return Err(Error::invalid(format!(
                     "{list}: HOSTNAME is set by the pod's name; remove it from env"
-                ));
+                )));
             }
             // genpolicy panics on a ConfigMap or Secret reference it is given nothing to resolve
             // from, and writes the rest (fieldRef, resourceFieldRef) as placeholders such as
@@ -144,15 +147,15 @@ pub fn parse(bytes: &[u8]) -> Result<Pod, String> {
             let refers = container.get("envFrom").is_some()
                 || env_entries(container.get("env")).any(|e| e.get("valueFrom").is_some());
             if refers {
-                return Err(format!(
+                return Err(Error::invalid(format!(
                     "{list}: envFrom and env valueFrom are unsupported; write the values into env"
-                ));
+                )));
             }
             let image = container.get("image").and_then(Yaml::as_str).unwrap_or("");
             if !fully_qualified(image) {
-                return Err(format!(
+                return Err(Error::invalid(format!(
                     "{list}: image {image:?} is not <registry>/<repository>@sha256:<64 lowercase hex>; the policy compares the reference the node pulls byte for byte"
-                ));
+                )));
             }
         }
     }
@@ -163,17 +166,19 @@ pub fn parse(bytes: &[u8]) -> Result<Pod, String> {
         .and_then(Yaml::as_sequence)
         .is_none()
     {
-        return Err("spec.securityContext.supplementalGroups: missing; list the groups explicitly, guest pull cannot reproduce the image's".into());
+        return Err(Error::invalid(
+            "spec.securityContext.supplementalGroups: missing; list the groups explicitly, guest pull cannot reproduce the image's",
+        ));
     }
     // genpolicy 4.0.0 refuses both fields; the policy is the same with or without them, and
     // kubelet must see them false, or it mounts the token and links services the policy refuses.
     for field in ["automountServiceAccountToken", "enableServiceLinks"] {
         match pod.remove(field) {
             None | Some(Yaml::Bool(false)) => {}
-            Some(_) => return Err(format!("spec.{field}: must be false")),
+            Some(_) => return Err(Error::invalid(format!("spec.{field}: must be false"))),
         }
     }
-    let genpolicy_input = serde_yaml_ng::to_string(&spec).map_err(|e| format!("pod spec: {e}"))?;
+    let genpolicy_input = serde_yaml_ng::to_string(&spec).map_err(Error::context("pod spec"))?;
     if let Some(Yaml::Mapping(pod)) = template_mut(&mut spec)?.get_mut("spec") {
         pod.insert("automountServiceAccountToken".into(), false.into());
         pod.insert("enableServiceLinks".into(), false.into());
@@ -223,16 +228,18 @@ fn add_readiness_probe(pod: &mut Mapping) {
 
 /// The mapping holding the pod's `metadata` and `spec`: a Pod itself, or a workload's template,
 /// which genpolicy renders the policy for and every pod of the workload is created from.
-fn template_mut(spec: &mut Mapping) -> Result<&mut Mapping, String> {
+fn template_mut(spec: &mut Mapping) -> Result<&mut Mapping, Error> {
     match spec.get("kind").and_then(Yaml::as_str) {
         Some("Pod") => Ok(spec),
         Some("StatefulSet" | "Deployment") => {
             match spec.get_mut("spec").and_then(|s| s.get_mut("template")) {
                 Some(Yaml::Mapping(template)) => Ok(template),
-                _ => Err("spec.template: missing or not a mapping".into()),
+                _ => Err(Error::invalid("spec.template: missing or not a mapping")),
             }
         }
-        _ => Err("pod spec: kind is not Pod, StatefulSet or Deployment".into()),
+        _ => Err(Error::invalid(
+            "pod spec: kind is not Pod, StatefulSet or Deployment",
+        )),
     }
 }
 
@@ -271,7 +278,7 @@ fn fully_qualified(image: &str) -> bool {
 
 impl Kata {
     /// `dir` is `opt/kata` of the extracted tools tarball.
-    pub fn read(dir: &Path) -> Result<Self, String> {
+    pub fn read(dir: &Path) -> Result<Self, Error> {
         let defaults = dir.join("share/defaults/kata-containers");
         Ok(Self {
             genpolicy: pinned(&dir.join("bin/genpolicy"), GENPOLICY_SHA256)?,
@@ -281,30 +288,28 @@ impl Kata {
     }
 
     /// Runs the pinned genpolicy from a private copy, so the bytes checked are the bytes run.
-    pub fn genpolicy(&self, pod: &Pod) -> Result<String, String> {
+    pub fn genpolicy(&self, pod: &Pod) -> Result<String, Error> {
         let dir = std::env::temp_dir().join(format!(
             "alpha-coco-{}",
-            hex::encode(alpha_crypto::random::<16>().map_err(|e| e.to_string())?)
+            hex::encode(alpha_crypto::random::<16>().map_err(Error::other)?)
         ));
         fs::DirBuilder::new()
             .mode(0o700)
             .create(&dir)
-            .map_err(|e| format!("{}: {e}", dir.display()))?;
+            .map_err(Error::io(&dir))?;
         let out = self.run_in(&dir, pod);
         let _ = fs::remove_dir_all(&dir);
         out
     }
 
-    fn run_in(&self, dir: &Path, pod: &Pod) -> Result<String, String> {
+    fn run_in(&self, dir: &Path, pod: &Pod) -> Result<String, Error> {
         let settings = dir.join("settings");
         let drop_ins = settings.join("genpolicy-settings.d");
         fs::DirBuilder::new()
             .recursive(true)
             .create(&drop_ins)
-            .map_err(|e| format!("{}: {e}", drop_ins.display()))?;
-        let write = |path: PathBuf, bytes: &[u8]| {
-            fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))
-        };
+            .map_err(Error::io(&drop_ins))?;
+        let write = |path: PathBuf, bytes: &[u8]| fs::write(&path, bytes).map_err(Error::io(&path));
         write(dir.join("rules.rego"), self.rules.as_bytes())?;
         write(dir.join("pod.yaml"), pod.genpolicy_input.as_bytes())?;
         write(settings.join("genpolicy-settings.json"), &self.settings)?;
@@ -318,20 +323,21 @@ impl Kata {
             .mode(0o700)
             .open(&binary)
             .and_then(|mut f| f.write_all(&self.genpolicy))
-            .map_err(|e| format!("{}: {e}", binary.display()))?;
+            .map_err(Error::io(&binary))?;
         let output = Command::new(&binary)
             .current_dir(dir)
             .args(["-r", "-j", "settings", "-p", "rules.rego", "-y", "pod.yaml"])
             .output()
-            .map_err(|e| format!("genpolicy: {e}; it runs on Linux x86_64 only"))?;
+            .map_err(Error::Genpolicy)?;
         if !output.status.success() {
-            return Err(format!(
+            return Err(Error::invalid(format!(
                 "genpolicy: {}; {}",
                 output.status,
                 String::from_utf8_lossy(&output.stderr).trim()
-            ));
+            )));
         }
-        String::from_utf8(output.stdout).map_err(|_| "genpolicy: output is not UTF-8".into())
+        String::from_utf8(output.stdout)
+            .map_err(|_| Error::invalid("genpolicy: output is not UTF-8"))
     }
 }
 
@@ -339,54 +345,61 @@ fn sha256_hex(bytes: impl AsRef<[u8]>) -> String {
     hex::encode(Sha256::digest(bytes))
 }
 
-fn pinned(path: &Path, sha256: &str) -> Result<Vec<u8>, String> {
-    let bytes = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+fn pinned(path: &Path, sha256: &str) -> Result<Vec<u8>, Error> {
+    let bytes = fs::read(path).map_err(Error::io(path))?;
     if sha256_hex(&bytes) != sha256 {
-        return Err(format!(
+        return Err(Error::invalid(format!(
             "{}: not the Kata 4.0.0 release file (sha256 {sha256}); extract kata-tools-static-4.0.0-amd64.tar.zst",
             path.display()
-        ));
+        )));
     }
     Ok(bytes)
 }
 
-fn patch_rules(upstream: Vec<u8>) -> Result<String, String> {
-    let mut rules = String::from_utf8(upstream).map_err(|_| "rules.rego: not UTF-8")?;
+fn patch_rules(upstream: Vec<u8>) -> Result<String, Error> {
+    let mut rules =
+        String::from_utf8(upstream).map_err(|_| Error::invalid("rules.rego: not UTF-8"))?;
     for (old, new) in RULE_EDITS {
         rules = rules.replacen(old, new, 1);
     }
     rules.push('\n');
     rules.push_str(RULE_ADDITIONS);
     if sha256_hex(&rules) != PATCHED_RULES_SHA256 {
-        return Err("rules.rego: the patch did not apply".into());
+        return Err(Error::invalid("rules.rego: the patch did not apply"));
     }
     Ok(rules)
 }
 
 /// The App, Revision and init-data TOML of a Pod `render` wrote, read back from its annotation.
-pub fn rendered_init_data(pod: &str) -> Result<(AppId, ComposeHash, String), String> {
-    let spec: Yaml = serde_yaml_ng::from_str(pod).map_err(|e| format!("pod spec: {e}"))?;
+pub fn rendered_init_data(pod: &str) -> Result<(AppId, ComposeHash, String), Error> {
+    let spec: Yaml = serde_yaml_ng::from_str(pod).map_err(Error::yaml("pod spec"))?;
     if spec.get("kind").and_then(Yaml::as_str) != Some("Pod") {
-        return Err("pod spec: kind is not Pod; deploy the Pod alpha coco render wrote".into());
+        return Err(Error::invalid(
+            "pod spec: kind is not Pod; deploy the Pod alpha coco render wrote",
+        ));
     }
     let annotation = spec
         .get("metadata")
         .and_then(|m| m.get("annotations"))
         .and_then(|a| a.get(ANNOTATION))
         .and_then(Yaml::as_str)
-        .ok_or_else(|| format!("pod spec: no {ANNOTATION}; render it with alpha coco render"))?;
+        .ok_or_else(|| {
+            Error::invalid(format!(
+                "pod spec: no {ANNOTATION}; render it with alpha coco render"
+            ))
+        })?;
     let gzip = BASE64_STANDARD
         .decode(annotation)
-        .map_err(|e| format!("{ANNOTATION}: {e}"))?;
+        .map_err(Error::context(ANNOTATION))?;
     let mut toml = String::new();
     flate2::read::GzDecoder::new(gzip.as_slice())
         .take(alpha_core::MAX_INIT_DATA as u64)
         .read_to_string(&mut toml)
-        .map_err(|e| format!("{ANNOTATION}: {e}"))?;
-    let init_data = InitData::parse(toml.clone()).map_err(|e| format!("init-data: {e}"))?;
+        .map_err(Error::context(ANNOTATION))?;
+    let init_data = InitData::parse(toml.clone()).map_err(Error::context("init-data"))?;
     let app_id = init_data
         .app_id()
-        .ok_or("init-data: [data] names no app_id")?;
+        .ok_or_else(|| Error::invalid("init-data: [data] names no app_id"))?;
     Ok((app_id, init_data.digest(), toml))
 }
 
@@ -408,24 +421,27 @@ pub fn render(
     policy: &str,
     guest_pull: Option<GuestPull>,
     network: Option<&str>,
-) -> Result<Rendered, String> {
+) -> Result<Rendered, Error> {
     let (rules, data) = policy
         .split_once(POLICY_DATA)
-        .ok_or("genpolicy: no policy_data in its output")?;
+        .ok_or_else(|| Error::invalid("genpolicy: no policy_data in its output"))?;
     let rules_sha256 = sha256_hex(rules);
     if rules_sha256 != PATCHED_RULES_SHA256 {
-        return Err("genpolicy: its output does not start with the pinned rules".into());
+        return Err(Error::invalid(
+            "genpolicy: its output does not start with the pinned rules",
+        ));
     }
-    let mut data = alpha_core::parse(data.as_bytes())
-        .map_err(|e| format!("genpolicy: policy_data is not one JSON value: {e}"))?;
+    let mut data = alpha_core::parse(data.as_bytes()).map_err(Error::context(
+        "genpolicy: policy_data is not one JSON value",
+    ))?;
     data.as_object_mut()
         .and_then(|d| d.remove("containers"))
-        .ok_or("genpolicy: policy_data has no containers")?;
-    let data = alpha_core::jcs(&data).map_err(|e| format!("policy_data: {e}"))?;
+        .ok_or_else(|| Error::invalid("genpolicy: policy_data has no containers"))?;
+    let data = alpha_core::jcs(&data).map_err(Error::context("policy_data"))?;
     if policy.contains("'''") {
-        return Err(
-            "genpolicy: its output contains ''', which a TOML literal string cannot hold".into(),
-        );
+        return Err(Error::invalid(
+            "genpolicy: its output contains ''', which a TOML literal string cannot hold",
+        ));
     }
     let (aa, cdh) = match guest_pull {
         Some(GuestPull {
@@ -434,10 +450,10 @@ pub fn render(
             kms_ca_pem,
         }) => {
             if credential.is_some_and(|name| !alpha_core::is_secret_name(name)) {
-                return Err("--registry-auth: not a Secret name".into());
+                return Err(Error::invalid("--registry-auth: not a Secret name"));
             }
             let (aa, cdh) = alpha_core::guest_pull(credential, pull_proxy, kms_ca_pem)
-                .map_err(|e| format!("guest pull: {e}"))?;
+                .map_err(Error::context("guest pull"))?;
             (
                 format!("\"aa.toml\" = '''\n{aa}'''\n"),
                 format!("\"cdh.toml\" = '''\n{cdh}'''\n"),
@@ -447,7 +463,9 @@ pub fn render(
     };
     let net = match network {
         Some(n) if n.contains("'''") => {
-            return Err("--network: contains ''', which a TOML literal string cannot hold".into());
+            return Err(Error::invalid(
+                "--network: contains ''', which a TOML literal string cannot hold",
+            ));
         }
         Some(n) => format!("\"network.toml\" = '''\n{n}'''\n"),
         None => String::new(),
@@ -455,28 +473,28 @@ pub fn render(
     let toml = format!(
         "algorithm = \"sha256\"\nversion = \"0.1.0\"\n\n[data]\n{aa}\"app_id\" = \"{app_id}\"\n{net}{cdh}\"policy.rego\" = '''\n{policy}'''\n"
     );
-    let init_data = InitData::parse(toml.clone()).map_err(|e| format!("init-data: {e}"))?;
+    let init_data = InitData::parse(toml.clone()).map_err(Error::context("init-data"))?;
     if init_data.app_id() != Some(app_id) {
-        return Err("init-data: app_id does not read back".into());
+        return Err(Error::invalid("init-data: app_id does not read back"));
     }
-    init_data
-        .openings()
-        .map_err(|e| format!("--network: {e}"))?;
+    init_data.openings().map_err(Error::context("--network"))?;
     let mut gzip = GzEncoder::new(Vec::new(), Compression::best());
     gzip.write_all(toml.as_bytes())
-        .map_err(|e| format!("gzip: {e}"))?;
-    let annotation = BASE64_STANDARD.encode(gzip.finish().map_err(|e| format!("gzip: {e}"))?);
+        .map_err(Error::context("gzip"))?;
+    let annotation = BASE64_STANDARD.encode(gzip.finish().map_err(Error::context("gzip"))?);
     let metadata = template_mut(&mut pod.spec)?
         .entry("metadata".into())
         .or_insert_with(|| Mapping::new().into());
     let Yaml::Mapping(metadata) = metadata else {
-        return Err("pod spec: metadata is not a mapping".into());
+        return Err(Error::invalid("pod spec: metadata is not a mapping"));
     };
     let annotations = metadata
         .entry("annotations".into())
         .or_insert_with(|| Mapping::new().into());
     let Yaml::Mapping(annotations) = annotations else {
-        return Err("pod spec: metadata.annotations is not a mapping".into());
+        return Err(Error::invalid(
+            "pod spec: metadata.annotations is not a mapping",
+        ));
     };
     annotations.insert(ANNOTATION.into(), annotation.clone().into());
     Ok(Rendered {
@@ -485,7 +503,7 @@ pub fn render(
         annotation,
         rules_sha256: format!("sha256:{rules_sha256}"),
         policy_data_sha256: format!("sha256:{}", sha256_hex(data)),
-        pod: serde_yaml_ng::to_string(&pod.spec).map_err(|e| format!("pod spec: {e}"))?,
+        pod: serde_yaml_ng::to_string(&pod.spec).map_err(Error::yaml("pod spec"))?,
     })
 }
 
@@ -656,7 +674,12 @@ mod tests {
         assert_eq!(app_id.to_string(), APP_ID);
         assert_eq!(digest, rendered.revision);
         assert_eq!(toml, rendered.init_data);
-        assert!(rendered_init_data(POD).unwrap_err().contains(ANNOTATION));
+        assert!(
+            rendered_init_data(POD)
+                .unwrap_err()
+                .to_string()
+                .contains(ANNOTATION)
+        );
     }
 
     #[test]
@@ -729,6 +752,7 @@ mod tests {
                 parse(hostname.as_bytes())
                     .err()
                     .unwrap()
+                    .to_string()
                     .contains("hostname")
             );
         }
@@ -755,7 +779,10 @@ mod tests {
         ] {
             let pod = POD.replace(&full, &image);
             let err = parse(pod.as_bytes()).err().unwrap();
-            assert!(err.contains("<registry>/<repository>@sha256"), "{image}");
+            assert!(
+                err.to_string().contains("<registry>/<repository>@sha256"),
+                "{image}"
+            );
         }
         assert!(fully_qualified(&format!("localhost:5000/{digest}")));
         let groups = POD.replace("supplementalGroups", "runAsGroup: 0\n    other");
@@ -763,6 +790,7 @@ mod tests {
             parse(groups.as_bytes())
                 .err()
                 .unwrap()
+                .to_string()
                 .contains("supplementalGroups")
         );
         let token = POD.replace("Token: false", "Token: true");
@@ -772,10 +800,17 @@ mod tests {
             parse(hostname.as_bytes())
                 .err()
                 .unwrap()
+                .to_string()
                 .contains("hostname")
         );
         let env = POD.replace("name: MODE", "name: HOSTNAME");
-        assert!(parse(env.as_bytes()).err().unwrap().contains("HOSTNAME"));
+        assert!(
+            parse(env.as_bytes())
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("HOSTNAME")
+        );
         let env_from = POD.replace(
             "    env:",
             "    envFrom:\n    - configMapRef: {name: cfg}\n    env:",
@@ -784,6 +819,7 @@ mod tests {
             parse(env_from.as_bytes())
                 .err()
                 .unwrap()
+                .to_string()
                 .contains("envFrom")
         );
         let field_ref = POD.replace(
@@ -794,6 +830,7 @@ mod tests {
             parse(field_ref.as_bytes())
                 .err()
                 .unwrap()
+                .to_string()
                 .contains("valueFrom")
         );
         let not_list = POD.replace("  containers:", "  initContainers: {}\n  containers:");
@@ -801,12 +838,13 @@ mod tests {
             parse(not_list.as_bytes())
                 .err()
                 .unwrap()
+                .to_string()
                 .contains("not a list")
         );
         let other_rules = GENPOLICY.replacen("package agent_policy", "package other", 1);
         let pod = parse(POD.as_bytes()).unwrap();
         let err = render(pod, APP_ID.parse().unwrap(), &other_rules, None, None).unwrap_err();
-        assert!(err.contains("pinned rules"));
+        assert!(err.to_string().contains("pinned rules"));
     }
 
     #[test]
@@ -816,7 +854,7 @@ mod tests {
         let (upstream, _) = upstream.split_once(POLICY_DATA).unwrap();
         assert_eq!(patch_rules(upstream.into()).unwrap(), patched);
         let err = patch_rules(b"package agent_policy\n".to_vec()).unwrap_err();
-        assert!(err.contains("the patch did not apply"));
+        assert!(err.to_string().contains("the patch did not apply"));
     }
 
     #[test]
@@ -829,7 +867,10 @@ mod tests {
         fs::write(dir.join("bin/genpolicy"), b"#!/bin/sh\n").unwrap();
         let err = Kata::read(&dir).err().unwrap();
         fs::remove_dir_all(&dir).unwrap();
-        assert!(err.contains("genpolicy: not the Kata 4.0.0 release file"));
+        assert!(
+            err.to_string()
+                .contains("genpolicy: not the Kata 4.0.0 release file")
+        );
     }
 
     const DIND_POD: &str = include_str!("../../../testdata/coco/docker-in-kata/pod.yaml");

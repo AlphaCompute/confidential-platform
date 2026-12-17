@@ -62,7 +62,7 @@ korsai	inert-config-field	3
 korsai	pub-without-workspace-user	7
 korsai	shim-reexport	13
 korsai	silent-error	19
-korsai	stringly-error	60
+korsai	stringly-error	11
 korsai	time-in-test	4
 korsai	tuple-return-indexed	7
 korsai	unwired-code	11

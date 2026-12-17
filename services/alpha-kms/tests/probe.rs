@@ -71,7 +71,7 @@ async fn nothing_listening_is_silence_and_the_wait_ends_at_its_deadline() {
     let message = alpha_cli::instances::wait_for_attestation(dead, &ca_pem, hash, Duration::ZERO)
         .await
         .unwrap_err();
-    assert!(message.contains("did not attest"), "{message}");
+    assert!(message.to_string().contains("did not attest"), "{message}");
 }
 
 #[tokio::test]

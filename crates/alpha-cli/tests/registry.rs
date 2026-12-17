@@ -298,16 +298,16 @@ async fn a_private_or_missing_image_says_make_it_public_or_pin() {
     let err = resolve(&client, "ghcr.io/acme/private:1")
         .await
         .unwrap_err();
-    refused(&err, "ghcr.io/acme/private:1", says);
+    refused(&err.to_string(), "ghcr.io/acme/private:1", says);
     assert_eq!(registry.requests(), [token]);
 
     registry.reply(NGINX_HEAD, StatusCode::UNAUTHORIZED, None);
     let err = resolve(&client, "nginx:1.27").await.unwrap_err();
-    refused(&err, "nginx:1.27", says);
+    refused(&err.to_string(), "nginx:1.27", says);
     assert_eq!(registry.requests(), [NGINX_TOKEN, NGINX_HEAD]);
 
     let err = resolve(&client, "quay.io/acme/app:gone").await.unwrap_err();
-    refused(&err, "quay.io/acme/app:gone", says);
+    refused(&err.to_string(), "quay.io/acme/app:gone", says);
     assert_eq!(registry.requests().len(), 2);
 }
 
@@ -316,7 +316,11 @@ async fn a_rate_limit_says_retry_later() {
     let registry = FakeRegistry::start().await;
     registry.reply(NGINX_HEAD, StatusCode::TOO_MANY_REQUESTS, None);
     let err = resolve(&registry.client(), "nginx:1.27").await.unwrap_err();
-    refused(&err, "nginx:1.27", "retry later or pin a digest");
+    refused(
+        &err.to_string(),
+        "nginx:1.27",
+        "retry later or pin a digest",
+    );
     assert_eq!(registry.requests(), [NGINX_TOKEN, NGINX_HEAD]);
 }
 
@@ -354,14 +358,14 @@ async fn anything_else_says_could_not_resolve() {
             header.as_ref().map(|(k, v)| (*k, v.as_str())),
         );
         let err = resolve(&client, "nginx:1.27").await.unwrap_err();
-        refused(&err, "nginx:1.27", says);
-        assert!(err.contains("; pin @sha256:"), "{err}");
+        refused(&err.to_string(), "nginx:1.27", says);
+        assert!(err.to_string().contains("; pin @sha256:"), "{err}");
         assert_eq!(registry.requests(), [NGINX_TOKEN, NGINX_HEAD], "{status}");
     }
 
     registry.reply(NGINX_TOKEN, StatusCode::OK, None);
     let err = resolve(&client, "nginx:1.27").await.unwrap_err();
-    refused(&err, "nginx:1.27", says);
+    refused(&err.to_string(), "nginx:1.27", says);
     assert_eq!(registry.requests(), [NGINX_TOKEN]);
 
     let closed = std::net::TcpListener::bind("127.0.0.1:0")
@@ -371,7 +375,7 @@ async fn anything_else_says_could_not_resolve() {
     let err = resolve(&registry.client_at(closed), "nginx:1.27")
         .await
         .unwrap_err();
-    refused(&err, "nginx:1.27", says);
+    refused(&err.to_string(), "nginx:1.27", says);
     assert!(registry.requests().is_empty());
 }
 
@@ -436,7 +440,8 @@ async fn a_refused_compose_makes_no_request() {
         .await
         .unwrap_err();
     assert!(
-        err.contains("outside Docker Hub, ghcr.io and quay.io"),
+        err.to_string()
+            .contains("outside Docker Hub, ghcr.io and quay.io"),
         "{err}"
     );
     assert!(registry.requests().is_empty());

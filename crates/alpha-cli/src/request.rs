@@ -2,6 +2,7 @@
 //! App itself defines. shroud-go's list only says where to look; each copy must first prove,
 //! by its KMS-issued leaf, that it is the App's own before the bearer is sent.
 
+use crate::Error;
 use std::time::Duration;
 
 use alpha_client::{Pin, tls};
@@ -30,15 +31,15 @@ pub async fn send_to(
     app: AppId,
     kms_ca_pem: &str,
     call: &Call<'_>,
-) -> Result<Value, String> {
+) -> Result<Value, Error> {
     let (sans, _) = verify::app_leaf(url, app, kms_ca_pem).await?;
-    let ca = tls::cert_from_pem(kms_ca_pem).map_err(|e| e.to_string())?;
+    let ca = tls::cert_from_pem(kms_ca_pem).map_err(Error::other)?;
     let pin = Pin::CaAndInstanceRevisions(ca, vec![sans.compose_hash], None);
     let http = alpha_client::pinned_client(Some(pin))
-        .map_err(|e| e.to_string())?
+        .map_err(Error::other)?
         .timeout(REQUEST_TIMEOUT)
         .build()
-        .map_err(|e| format!("http client: {e}"))?;
+        .map_err(Error::context("http client"))?;
     let mut request = http
         .request(
             call.method.clone(),
@@ -48,9 +49,15 @@ pub async fn send_to(
     if let Some(body) = call.body {
         request = request.json(body);
     }
-    let response = request.send().await.map_err(|e| format!("{url}: {e}"))?;
+    let response = request
+        .send()
+        .await
+        .map_err(Error::context(format!("send {url}")))?;
     let status = response.status().as_u16();
-    let text = response.text().await.map_err(|e| format!("{url}: {e}"))?;
+    let text = response
+        .text()
+        .await
+        .map_err(Error::context(format!("read the reply from {url}")))?;
     Ok(json!({
         "compose_hash": sans.compose_hash.to_string(),
         "status": status,
@@ -67,12 +74,12 @@ pub async fn run(
     instance: Option<Uuid>,
     kms_ca_pem: &str,
     call: &Call<'_>,
-) -> Result<(Value, bool), String> {
+) -> Result<(Value, bool), Error> {
     let listed = instances::list(shroud, app).await?;
     let copies = listed
         .get("instances")
         .and_then(Value::as_array)
-        .ok_or_else(|| format!("shroud-go listed no instances: {listed}"))?;
+        .ok_or_else(|| Error::invalid(format!("shroud-go listed no instances: {listed}")))?;
     let targets: Vec<&Value> = match instance {
         None => copies.iter().collect(),
         Some(iid) => {
@@ -80,7 +87,7 @@ pub async fn run(
             let copy = copies
                 .iter()
                 .find(|c| c.get("id").and_then(Value::as_str) == Some(iid.as_str()))
-                .ok_or_else(|| format!("{iid} is not a live copy of App {app}"))?;
+                .ok_or_else(|| Error::invalid(format!("{iid} is not a live copy of App {app}")))?;
             vec![copy]
         }
     };
@@ -89,7 +96,7 @@ pub async fn run(
         let instance = copy.get("id").cloned().unwrap_or(Value::Null);
         let reply = match copy.get("url").and_then(Value::as_str) {
             Some(url) => send_to(url, app, kms_ca_pem, call).await,
-            None => Err(format!("no url in {copy}")),
+            None => Err(Error::invalid(format!("no url in {copy}"))),
         };
         responses.push(match reply {
             Ok(mut reply) => {
@@ -100,7 +107,7 @@ pub async fn run(
             }
             Err(error) => {
                 failed = true;
-                json!({ "instance": instance, "error": error })
+                json!({ "instance": instance, "error": error.to_string() })
             }
         });
     }

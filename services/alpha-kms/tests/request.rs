@@ -103,8 +103,11 @@ async fn a_leaf_of_another_app_never_sees_the_bearer() {
         .await
         .unwrap_err();
 
-    assert!(message.contains(&other.to_string()), "{message}");
-    assert!(message.contains(&app.to_string()), "{message}");
+    assert!(
+        message.to_string().contains(&other.to_string()),
+        "{message}"
+    );
+    assert!(message.to_string().contains(&app.to_string()), "{message}");
     assert!(seen.lock().unwrap().is_empty());
 }
 
@@ -118,7 +121,10 @@ async fn a_leaf_from_another_ca_never_sees_the_bearer() {
         .await
         .unwrap_err();
 
-    assert!(message.contains("no Instance leaf"), "{message}");
+    assert!(
+        message.to_string().contains("no Instance leaf"),
+        "{message}"
+    );
     assert!(seen.lock().unwrap().is_empty());
 }
 
@@ -180,6 +186,6 @@ async fn an_unlisted_copy_is_refused_before_any_connection() {
     .await
     .unwrap_err();
 
-    assert!(message.contains(SECOND), "{message}");
+    assert!(message.to_string().contains(SECOND), "{message}");
     assert!(seen.lock().unwrap().is_empty());
 }

@@ -1,6 +1,7 @@
 //! `alpha deploy`: the tenant's YAML → `app-compose.json` in Phala's form → registered as a
 //! Revision under the admin key → shroud-go's deploy route under the organization's API key.
 
+use crate::Error;
 use alpha_client::{Client, RevisionRegistered, sign};
 use alpha_core::{AppId, ComposeHash, KeyId, check_registration, context, phala};
 use ed25519_dalek::SigningKey;
@@ -94,8 +95,8 @@ pub struct Runtime {
     pub kms_revisions: Vec<ComposeHash>,
 }
 
-pub fn parse(yaml: &str) -> Result<AppSpec, String> {
-    serde_yaml_ng::from_str(yaml).map_err(|e| e.to_string())
+pub fn parse(yaml: &str) -> Result<AppSpec, Error> {
+    serde_yaml_ng::from_str(yaml).map_err(Error::other)
 }
 
 fn key(s: &str) -> Yaml {
@@ -106,10 +107,10 @@ fn strings(items: &[&str]) -> Yaml {
     Yaml::Sequence(items.iter().map(|s| key(s)).collect())
 }
 
-fn runtime_service(runtime: &Runtime) -> Result<Mapping, String> {
+fn runtime_service(runtime: &Runtime) -> Result<Mapping, Error> {
     // alpha-runtime refuses these at start; a Revision that cannot boot is better refused here.
     if runtime.kms_revisions.is_empty() {
-        return Err("runtime.kms_revisions is empty".into());
+        return Err(Error::invalid("runtime.kms_revisions is empty"));
     }
     if runtime
         .kms_ca_spki_sha256
@@ -117,7 +118,9 @@ fn runtime_service(runtime: &Runtime) -> Result<Mapping, String> {
         .and_then(alpha_core::hex_bytes::<32>)
         .is_none()
     {
-        return Err("runtime.kms_ca_spki_sha256 is not sha256:<64 hex>".into());
+        return Err(Error::invalid(
+            "runtime.kms_ca_spki_sha256 is not sha256:<64 hex>",
+        ));
     }
     let revisions: Vec<String> = runtime
         .kms_revisions
@@ -144,7 +147,7 @@ fn runtime_service(runtime: &Runtime) -> Result<Mapping, String> {
     Ok(service)
 }
 
-fn docker_compose_file(spec: &AppSpec) -> Result<String, String> {
+fn docker_compose_file(spec: &AppSpec) -> Result<String, Error> {
     let runtime = runtime_service(&spec.runtime)?;
     let mut services = Mapping::new();
     let mut publishing: Vec<String> = Vec::new();
@@ -152,20 +155,20 @@ fn docker_compose_file(spec: &AppSpec) -> Result<String, String> {
     for (name, service) in &spec.services {
         let name = name
             .as_str()
-            .ok_or("services: a service name is not a string")?;
+            .ok_or_else(|| Error::invalid("services: a service name is not a string"))?;
         if name == RUNTIME_SERVICE {
-            return Err(format!(
+            return Err(Error::invalid(format!(
                 "services: {RUNTIME_SERVICE} is added by alpha deploy"
-            ));
+            )));
         }
         let service: Service = serde_yaml_ng::from_value(service.clone())
-            .map_err(|e| format!("services.{name}: {e}"))?;
+            .map_err(Error::yaml(format!("services.{name}")))?;
         // The guest daemon's socket goes only to the service holding `/run/alpha`, never to a
         // container that runs untrusted code.
         if service.docker && !service.socket {
-            return Err(format!(
+            return Err(Error::invalid(format!(
                 "services.{name}: `docker` needs `socket`, since the guest daemon's socket goes only to the service holding `/run/alpha`"
-            ));
+            )));
         }
         if service.docker {
             docker_holders.push(name.to_owned());
@@ -201,22 +204,22 @@ fn docker_compose_file(spec: &AppSpec) -> Result<String, String> {
     // the deploy hands back a URL, the wait for it times out, and the reason is
     // invisible. Refuse it here instead.
     if publishing.len() != 1 {
-        return Err(format!(
+        return Err(Error::invalid(format!(
             "exactly one service must declare `port`, the App's Endpoint being the CVM's {APP_PORT}; these do: {}",
             if publishing.is_empty() {
                 "none".to_owned()
             } else {
                 publishing.join(", ")
             }
-        ));
+        )));
     }
     // The guest daemon's API is root in the CVM; spreading it across services multiplies who
     // can reach it.
     if docker_holders.len() > 1 {
-        return Err(format!(
+        return Err(Error::invalid(format!(
             "at most one service may declare `docker`, the guest daemon's API being root in the CVM; these do: {}",
             docker_holders.join(", ")
-        ));
+        )));
     }
     services.insert(key(RUNTIME_SERVICE), Yaml::Mapping(runtime));
     let mut volumes = Mapping::new();
@@ -224,7 +227,7 @@ fn docker_compose_file(spec: &AppSpec) -> Result<String, String> {
     let mut root = Mapping::new();
     root.insert(key("services"), Yaml::Mapping(services));
     root.insert(key("volumes"), Yaml::Mapping(volumes));
-    serde_yaml_ng::to_string(&root).map_err(|e| e.to_string())
+    serde_yaml_ng::to_string(&root).map_err(Error::other)
 }
 
 fn envelope(
@@ -232,7 +235,7 @@ fn envelope(
     docker_compose_file: String,
     allowed_envs: &[&str],
     public_logs: bool,
-) -> Result<String, String> {
+) -> Result<String, Error> {
     let envelope = json!({
         "manifest_version": 2,
         "name": app_id,
@@ -256,13 +259,13 @@ fn envelope(
         "storage_fs": "zfs",
         "tproxy_enabled": true,
     });
-    let compose = phala::canonicalize(&envelope).map_err(|e| e.to_string())?;
-    check_registration(&compose, app_id).map_err(|e| e.to_string())?;
+    let compose = phala::canonicalize(&envelope).map_err(Error::other)?;
+    check_registration(&compose, app_id).map_err(Error::other)?;
     Ok(compose)
 }
 
 /// The exact bytes that will be signed, measured and registered.
-pub fn compose(spec: &AppSpec) -> Result<String, String> {
+pub fn compose(spec: &AppSpec) -> Result<String, Error> {
     envelope(
         spec.app_id,
         docker_compose_file(spec)?,
@@ -276,7 +279,7 @@ pub fn compose(spec: &AppSpec) -> Result<String, String> {
 /// encrypted env. `dev_root` adds the root KEK variable the `dev-root` build reads and makes the
 /// container logs public: Phala serves a container's logs only with `public_logs`, and they are
 /// the one view into a dev node that fails to start. A production node's logs stay private.
-pub fn kms_compose(app_id: AppId, image: &str, dev_root: bool) -> Result<String, String> {
+pub fn kms_compose(app_id: AppId, image: &str, dev_root: bool) -> Result<String, Error> {
     let mut envs = KMS_ENVS.to_vec();
     if dev_root {
         envs.push(DEV_ROOT_ENV);
@@ -295,7 +298,7 @@ pub fn kms_compose(app_id: AppId, image: &str, dev_root: bool) -> Result<String,
     services.insert(key("alpha-kms"), Yaml::Mapping(kms));
     let mut root = Mapping::new();
     root.insert(key("services"), Yaml::Mapping(services));
-    let yaml = serde_yaml_ng::to_string(&root).map_err(|e| e.to_string())?;
+    let yaml = serde_yaml_ng::to_string(&root).map_err(Error::other)?;
     envelope(app_id, yaml, &envs, dev_root)
 }
 
@@ -310,12 +313,12 @@ pub async fn deploy_revision(
     (key_id, key): (KeyId, &SigningKey),
     shroud: Option<&Shroud>,
     wait: Option<(Duration, &str)>,
-) -> Result<Value, String> {
-    let signed = sign(context::REVISION, revision, key_id, key).map_err(|e| e.to_string())?;
+) -> Result<Value, Error> {
+    let signed = sign(context::REVISION, revision, key_id, key).map_err(Error::other)?;
     let revision: RevisionRegistered = client
         .request(Method::POST, "/v1/revisions", Some(&json!(signed)))
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(Error::other)?;
     let Some(shroud) = shroud else {
         return Ok(json!({ "revision": revision }));
     };
@@ -351,12 +354,16 @@ pub async fn wait_for_every_copy(
     kms_ca_pem: &str,
     expected: ComposeHash,
     deadline: Duration,
-) -> Result<Value, String> {
+) -> Result<Value, Error> {
     let copies = body
         .get("instances")
         .and_then(Value::as_array)
         .filter(|copies| !copies.is_empty())
-        .ok_or_else(|| format!("shroud-go deploy: no instances to wait on in {body}"))?;
+        .ok_or_else(|| {
+            Error::invalid(format!(
+                "shroud-go deploy: no instances to wait on in {body}"
+            ))
+        })?;
     let started = Instant::now();
     let mut attested = Vec::new();
     for copy in copies {
@@ -366,10 +373,10 @@ pub async fn wait_for_every_copy(
             .await
             .map_err(|e| {
                 let (done, all) = (attested.len(), copies.len());
-                format!(
-                    "{done} of {all} copies attested within {}s; {e}",
+                Error::context(format!(
+                    "{done} of {all} copies attested within {}s",
                     deadline.as_secs()
-                )
+                ))(e)
             })?;
         attested.push(copy);
     }
@@ -384,7 +391,7 @@ async fn copy_url(
     copy: &Value,
     started: Instant,
     deadline: Duration,
-) -> Result<String, String> {
+) -> Result<String, Error> {
     let url = |copy: &Value| {
         copy.get("url")
             .and_then(Value::as_str)
@@ -397,7 +404,7 @@ async fn copy_url(
     let id = copy
         .get("id")
         .and_then(Value::as_str)
-        .ok_or_else(|| format!("shroud-go deploy: a copy without an id: {copy}"))?;
+        .ok_or_else(|| Error::invalid(format!("shroud-go deploy: a copy without an id: {copy}")))?;
     loop {
         let listed = crate::instances::list(shroud, app_id).await?;
         let copy = listed
@@ -406,15 +413,15 @@ async fn copy_url(
             .into_iter()
             .flatten()
             .find(|c| c.get("id").and_then(Value::as_str) == Some(id))
-            .ok_or_else(|| format!("shroud-go: copy {id} is no longer running"))?;
+            .ok_or_else(|| Error::invalid(format!("shroud-go: copy {id} is no longer running")))?;
         if let Some(url) = url(copy) {
             return Ok(url);
         }
         if started.elapsed() >= deadline {
-            return Err(format!(
+            return Err(Error::invalid(format!(
                 "copy {id} got no url within {}s",
                 deadline.as_secs()
-            ));
+            )));
         }
         tokio::time::sleep(POLL).await;
     }
@@ -543,7 +550,12 @@ mod tests {
         let base = fs::read_to_string(vector().join("app.yaml")).unwrap();
         let unpublished = base.replace("    port: 443\n", "");
         let spec = parse(&unpublished).unwrap();
-        assert!(compose(&spec).unwrap_err().contains("exactly one service"));
+        assert!(
+            compose(&spec)
+                .unwrap_err()
+                .to_string()
+                .contains("exactly one service")
+        );
     }
 
     #[test]
@@ -553,9 +565,9 @@ mod tests {
         let without_socket = base.replace("    socket: true\n", "");
         let spec = parse(&without_socket).unwrap();
         let err = compose(&spec).unwrap_err();
-        assert!(err.contains("services.app"), "{err}");
-        assert!(err.contains("docker"), "{err}");
-        assert!(err.contains("socket"), "{err}");
+        assert!(err.to_string().contains("services.app"), "{err}");
+        assert!(err.to_string().contains("docker"), "{err}");
+        assert!(err.to_string().contains("socket"), "{err}");
     }
 
     #[test]
@@ -568,8 +580,8 @@ mod tests {
         );
         let spec = parse(&two_holders).unwrap();
         let err = compose(&spec).unwrap_err();
-        assert!(err.contains("at most one service"), "{err}");
-        assert!(err.contains("app, worker"), "{err}");
+        assert!(err.to_string().contains("at most one service"), "{err}");
+        assert!(err.to_string().contains("app, worker"), "{err}");
     }
 
     #[test]
@@ -580,12 +592,13 @@ mod tests {
             "ghcr.io/acme/app:latest",
         );
         let spec = parse(&tagged).unwrap();
-        assert!(compose(&spec).unwrap_err().contains("digest"));
+        assert!(compose(&spec).unwrap_err().to_string().contains("digest"));
         let taken = base.replace("  app:\n", "  alpha-runtime:\n");
         let spec = parse(&taken).unwrap();
         assert!(
             compose(&spec)
                 .unwrap_err()
+                .to_string()
                 .contains("added by alpha deploy")
         );
         let ca = base
@@ -593,10 +606,20 @@ mod tests {
             .find(|l| l.contains("kms_ca_spki_sha256"))
             .unwrap();
         let spec = parse(&base.replace(ca, "  kms_ca_spki_sha256: sha256:zz")).unwrap();
-        assert!(compose(&spec).unwrap_err().contains("kms_ca_spki_sha256"));
+        assert!(
+            compose(&spec)
+                .unwrap_err()
+                .to_string()
+                .contains("kms_ca_spki_sha256")
+        );
         let mut spec = parse(&base).unwrap();
         spec.runtime.kms_revisions.clear();
-        assert!(compose(&spec).unwrap_err().contains("kms_revisions"));
+        assert!(
+            compose(&spec)
+                .unwrap_err()
+                .to_string()
+                .contains("kms_revisions")
+        );
         assert!(parse(&(base + "extra: 1\n")).is_err());
     }
 }

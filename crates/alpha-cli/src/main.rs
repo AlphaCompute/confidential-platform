@@ -415,6 +415,12 @@ impl From<String> for Exit {
     }
 }
 
+impl From<alpha_cli::Error> for Exit {
+    fn from(e: alpha_cli::Error) -> Self {
+        Self::Refused(e.to_string())
+    }
+}
+
 impl From<alpha_client::Error> for Exit {
     fn from(e: alpha_client::Error) -> Self {
         Self::Refused(e.to_string())
@@ -623,9 +629,11 @@ async fn run(cli: Cli) -> Result<Value, Exit> {
             app,
         } => {
             let (app_id, revision, deploy) = if let Some(path) = pod {
-                let usage = |e: String| Exit::Usage(format!("{}: {e}", path.display()));
-                let pod = fs::read_to_string(&path).map_err(|e| usage(e.to_string()))?;
-                let (app_id, digest, init_data) = coco::rendered_init_data(&pod).map_err(usage)?;
+                let usage =
+                    |e: &dyn std::fmt::Display| Exit::Usage(format!("{}: {e}", path.display()));
+                let pod = fs::read_to_string(&path).map_err(|e| usage(&e))?;
+                let (app_id, digest, init_data) =
+                    coco::rendered_init_data(&pod).map_err(|e| usage(&e))?;
                 let revision =
                     json!({ "app_id": app_id, "init_data": init_data, "digest": digest });
                 (

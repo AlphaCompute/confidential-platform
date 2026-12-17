@@ -2,6 +2,7 @@
 //! QEMU ≥ 9 builds the TD and TDVF measures the boot. RTMR0 is not here: it covers ACPI and
 //! SMBIOS tables that only Kata's QEMU generates for each VM shape, so it stays captured.
 
+use crate::Error;
 use alpha_attest::Measurement;
 use sha2::{Digest, Sha384};
 
@@ -28,17 +29,17 @@ struct Section<'a> {
 /// Each TDVF section in metadata order: every page `MEM.PAGE.ADD`ed, then, for an `MR.EXTEND`
 /// section, its 256-byte chunks. Refuses whatever QEMU's `tdvf_parse_metadata` refuses, so no
 /// value comes out for firmware Kata could not boot.
-pub fn mrtd(firmware: &[u8]) -> Result<Measurement, String> {
+pub fn mrtd(firmware: &[u8]) -> Result<Measurement, Error> {
     let descriptor = metadata_offset(firmware)?;
     if bytes::<4>(firmware, descriptor, 0)? != *b"TDVF" || u32_at(firmware, descriptor, 8)? != 1 {
-        return Err("firmware: no TDVF metadata version 1".into());
+        return Err(Error::invalid("firmware: no TDVF metadata version 1"));
     }
     let length = u32_at(firmware, descriptor, 4)? as usize;
     let count = u32_at(firmware, descriptor, 12)? as usize;
     if count < 2 || Some(length) != count.checked_mul(32).and_then(|n| n.checked_add(16)) {
-        return Err(format!(
+        return Err(Error::invalid(format!(
             "firmware: TDVF metadata length {length:#x} does not hold exactly its {count} sections"
-        ));
+        )));
     }
     let entries = range(firmware, add(descriptor, 16)?, add(descriptor, length)?)?;
     let mut h = Sha384::new();
@@ -70,7 +71,7 @@ pub fn mrtd(firmware: &[u8]) -> Result<Measurement, String> {
 
 /// QEMU copies a firmware volume's whole `MemoryDataSize` from the image at `DataOffset`, and
 /// maps zeroed memory for the TD HOB and temporary memory; it ignores the PAGE.AUG attribute.
-fn section<'a>(firmware: &'a [u8], i: usize, entry: &[u8]) -> Result<Section<'a>, String> {
+fn section<'a>(firmware: &'a [u8], i: usize, entry: &[u8]) -> Result<Section<'a>, Error> {
     let data_offset = u32_at(entry, 0, 0)? as usize;
     let raw_size = u32_at(entry, 0, 4)?;
     let address = u64::from_le_bytes(bytes(entry, 0, 8)?);
@@ -81,22 +82,23 @@ fn section<'a>(firmware: &'a [u8], i: usize, entry: &[u8]) -> Result<Section<'a>
         || size % PAGE != 0
         || address.checked_add(size).is_none()
     {
-        return Err(format!(
+        return Err(Error::invalid(format!(
             "firmware: section {i} is not a page range holding its data"
-        ));
+        )));
     }
     let source = match (kind, raw_size) {
         // Boot and configuration firmware volumes, with data.
         (0 | 1, 1..) => {
-            let size = usize::try_from(size).map_err(|_| "firmware: section too large")?;
+            let size =
+                usize::try_from(size).map_err(|_| Error::invalid("firmware: section too large"))?;
             Some(range(firmware, data_offset, add(data_offset, size)?)?)
         }
         // TD HOB and temporary memory, without.
         (2 | 3, 0) => None,
         _ => {
-            return Err(format!(
+            return Err(Error::invalid(format!(
                 "firmware: section {i} of type {kind} with {raw_size:#x} data bytes is not one QEMU loads"
-            ));
+            )));
         }
     };
     Ok(Section {
@@ -109,7 +111,7 @@ fn section<'a>(firmware: &'a [u8], i: usize, entry: &[u8]) -> Result<Section<'a>
 
 /// RTMR1 when TDVF boots the kernel straight from QEMU's `-kernel`: the kernel's Authenticode
 /// digest, then the four events every such boot logs after it.
-pub fn rtmr1(kernel: &[u8]) -> Result<Measurement, String> {
+pub fn rtmr1(kernel: &[u8]) -> Result<Measurement, Error> {
     Ok(boot_chain(authenticode(kernel)?))
 }
 
@@ -155,16 +157,16 @@ fn tdx_op(h: &mut Sha384, name: &[u8], gpa: u64) {
 }
 
 /// The OVMF GUIDed table ends 32 bytes before the end of the image and is read backwards.
-fn metadata_offset(firmware: &[u8]) -> Result<usize, String> {
-    let short = || "firmware: too short".to_string();
+fn metadata_offset(firmware: &[u8]) -> Result<usize, Error> {
+    let short = || Error::invalid("firmware: too short");
     let end = firmware.len().checked_sub(32).ok_or_else(short)?;
     let footer = end.checked_sub(18).ok_or_else(short)?;
     if bytes::<16>(firmware, footer, 2)? != TABLE_FOOTER {
-        return Err("firmware: no GUIDed table footer".into());
+        return Err(Error::invalid("firmware: no GUIDed table footer"));
     }
     let start = end
         .checked_sub(u16_at(firmware, footer, 0)?.into())
-        .ok_or("firmware: GUIDed table longer than the image")?;
+        .ok_or_else(|| Error::invalid("firmware: GUIDed table longer than the image"))?;
     let mut cursor = footer;
     while cursor > start {
         let entry = cursor.checked_sub(18).ok_or_else(short)?;
@@ -172,26 +174,28 @@ fn metadata_offset(firmware: &[u8]) -> Result<usize, String> {
         let entry_start = cursor
             .checked_sub(length)
             .filter(|s| length >= 18 && *s >= start)
-            .ok_or("firmware: bad GUIDed entry length")?;
+            .ok_or_else(|| Error::invalid("firmware: bad GUIDed entry length"))?;
         if bytes::<16>(firmware, entry, 2)? == TDX_METADATA {
             let from_end = u32_at(firmware, entry.checked_sub(4).ok_or_else(short)?, 0)?;
             return firmware
                 .len()
                 .checked_sub(from_end as usize)
-                .ok_or_else(|| "firmware: TDVF metadata offset out of range".into());
+                .ok_or_else(|| Error::invalid("firmware: TDVF metadata offset out of range"));
         }
         cursor = entry_start;
     }
-    Err("firmware: no TDX metadata in the GUIDed table".into())
+    Err(Error::invalid(
+        "firmware: no TDX metadata in the GUIDed table",
+    ))
 }
 
 /// The PE image digest as EDK2's `Tcg2MeasurePeImage` computes it: headers without the checksum
 /// and the certificate directory, sections in file order, then whatever trails them except the
 /// certificate table.
-fn authenticode(pe: &[u8]) -> Result<[u8; 48], String> {
+fn authenticode(pe: &[u8]) -> Result<[u8; 48], Error> {
     let lfanew = u32_at(pe, 0x3c, 0)? as usize;
     if bytes::<4>(pe, lfanew, 0)? != *b"PE\0\0" {
-        return Err("kernel: not a PE image".into());
+        return Err(Error::invalid("kernel: not a PE image"));
     }
     let coff = add(lfanew, 4)?;
     let optional = add(coff, 20)?;
@@ -199,9 +203,9 @@ fn authenticode(pe: &[u8]) -> Result<[u8; 48], String> {
         0x10b => (u32_at(pe, optional, 92)?, add(optional, 96)?),
         0x20b => (u32_at(pe, optional, 108)?, add(optional, 112)?),
         magic => {
-            return Err(format!(
+            return Err(Error::invalid(format!(
                 "kernel: unknown PE optional header magic {magic:#x}"
-            ));
+            )));
         }
     };
     let checksum = add(optional, 64)?;
@@ -220,13 +224,17 @@ fn authenticode(pe: &[u8]) -> Result<[u8; 48], String> {
     let table = add(optional, u16_at(pe, coff, 16)?.into())?;
     let mut sections = (0..usize::from(u16_at(pe, coff, 2)?))
         .map(|i| {
-            let header = add(table, i.checked_mul(40).ok_or("image offset overflows")?)?;
+            let header = add(
+                table,
+                i.checked_mul(40)
+                    .ok_or_else(|| Error::invalid("image offset overflows"))?,
+            )?;
             Ok((
                 u32_at(pe, header, 20)? as usize,
                 u32_at(pe, header, 16)? as usize,
             ))
         })
-        .collect::<Result<Vec<_>, String>>()?;
+        .collect::<Result<Vec<_>, Error>>()?;
     sections.sort_by_key(|(offset, _)| *offset);
     let mut hashed = headers_end;
     for (offset, size) in sections.into_iter().filter(|(_, size)| *size != 0) {
@@ -238,38 +246,38 @@ fn authenticode(pe: &[u8]) -> Result<[u8; 48], String> {
             .len()
             .checked_sub(cert_size)
             .filter(|end| *end >= hashed)
-            .ok_or("kernel: certificate table overlaps the sections")?;
+            .ok_or_else(|| Error::invalid("kernel: certificate table overlaps the sections"))?;
         h.update(range(pe, hashed, end)?);
     }
     Ok(h.finalize().into())
 }
 
-fn add(a: usize, b: usize) -> Result<usize, String> {
+fn add(a: usize, b: usize) -> Result<usize, Error> {
     a.checked_add(b)
-        .ok_or_else(|| "image offset overflows".into())
+        .ok_or_else(|| Error::invalid("image offset overflows"))
 }
 
-fn range(b: &[u8], start: usize, end: usize) -> Result<&[u8], String> {
+fn range(b: &[u8], start: usize, end: usize) -> Result<&[u8], Error> {
     b.get(start..end).ok_or_else(|| {
-        format!(
+        Error::invalid(format!(
             "{start:#x}..{end:#x} is outside the {:#x}-byte image",
             b.len()
-        )
+        ))
     })
 }
 
-fn bytes<const N: usize>(b: &[u8], base: usize, offset: usize) -> Result<[u8; N], String> {
+fn bytes<const N: usize>(b: &[u8], base: usize, offset: usize) -> Result<[u8; N], Error> {
     let at = add(base, offset)?;
     range(b, at, add(at, N)?)?
         .try_into()
-        .map_err(|_| format!("{at:#x}: short read"))
+        .map_err(|_| Error::invalid(format!("{at:#x}: short read")))
 }
 
-fn u16_at(b: &[u8], base: usize, offset: usize) -> Result<u16, String> {
+fn u16_at(b: &[u8], base: usize, offset: usize) -> Result<u16, Error> {
     bytes(b, base, offset).map(u16::from_le_bytes)
 }
 
-fn u32_at(b: &[u8], base: usize, offset: usize) -> Result<u32, String> {
+fn u32_at(b: &[u8], base: usize, offset: usize) -> Result<u32, Error> {
     bytes(b, base, offset).map(u32::from_le_bytes)
 }
 
