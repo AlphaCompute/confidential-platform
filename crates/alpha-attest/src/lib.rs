@@ -403,15 +403,14 @@ pub fn report_data(
     nonce: &[u8; 32],
     node_xwing_pubkey: Option<&[u8]>,
 ) -> [u8; 64] {
+    let binding = Sha256::new()
+        .chain_update(runtime_pubkey_spki)
+        .chain_update(nonce)
+        .finalize();
+    let xwing = node_xwing_pubkey.map(Sha256::digest).unwrap_or_default();
     let mut out = [0u8; 64];
-    out[..32].copy_from_slice(
-        &Sha256::new()
-            .chain_update(runtime_pubkey_spki)
-            .chain_update(nonce)
-            .finalize(),
-    );
-    if let Some(xwing) = node_xwing_pubkey {
-        out[32..].copy_from_slice(&Sha256::digest(xwing));
+    for (dst, src) in out.iter_mut().zip(binding.iter().chain(xwing.iter())) {
+        *dst = *src;
     }
     out
 }
