@@ -49,9 +49,15 @@ pub async fn send_to(
     if let Some(body) = call.body {
         request = request.json(body);
     }
-    let response = request.send().await.map_err(Error::context(url))?;
+    let response = request
+        .send()
+        .await
+        .map_err(Error::context(format!("send {url}")))?;
     let status = response.status().as_u16();
-    let text = response.text().await.map_err(Error::context(url))?;
+    let text = response
+        .text()
+        .await
+        .map_err(Error::context(format!("read the reply from {url}")))?;
     Ok(json!({
         "compose_hash": sans.compose_hash.to_string(),
         "status": status,
