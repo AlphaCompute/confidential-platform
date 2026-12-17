@@ -132,7 +132,7 @@ fn start_runtime_with_compose(
 ) -> (Arc<Runtime>, Arc<Mutex<SystemTime>>) {
     let key = P256Key::from_pkcs8_der(&read(KEYED, "runtime.key.pkcs8.der")).unwrap();
     let clock = Arc::new(Mutex::new(h.now()));
-    let shared = clock.clone();
+    let shared = Arc::clone(&clock);
     let runtime = Runtime::new(
         config,
         &key,
@@ -176,7 +176,7 @@ impl Socket {
     /// As [`Socket::start`], with the Endpoint listening on a free local port.
     async fn with_endpoint(runtime: Arc<Runtime>) -> (Self, SocketAddr) {
         let local = "127.0.0.1:0".parse().unwrap();
-        let endpoint = proxy::Endpoint::bind(runtime.clone(), runtime.config(), local)
+        let endpoint = proxy::Endpoint::bind(Arc::clone(&runtime), runtime.config(), local)
             .await
             .unwrap()
             .expect("the config names an upstream");
@@ -323,7 +323,7 @@ async fn connect(
     config: &Arc<ClientConfig>,
 ) -> std::io::Result<TlsStream<TcpStream>> {
     let tcp = TcpStream::connect(addr).await?;
-    TlsConnector::from(config.clone())
+    TlsConnector::from(Arc::clone(config))
         .connect(ServerName::try_from("app.example").unwrap(), tcp)
         .await
 }
@@ -372,7 +372,7 @@ async fn runtime_attests_with_the_captures_key_and_serves_the_three_routes() {
     let attested = runtime.attest().await.unwrap();
     assert_eq!(attested.identity.compose_hash, hash);
     assert_eq!(attested.not_after, h.now() + certs::LEAF_TTL);
-    let socket = Socket::start(runtime.clone());
+    let socket = Socket::start(Arc::clone(&runtime));
 
     let (status, identity) = socket.get("/v1/identity").await;
     assert_eq!(status, 200, "{identity}");
@@ -576,12 +576,12 @@ async fn tls_listener(
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let completed = Arc::new(AtomicUsize::new(0));
-    let counter = completed.clone();
+    let counter = Arc::clone(&completed);
     tokio::spawn(async move {
         loop {
             let (tcp, _) = listener.accept().await.unwrap();
             let acceptor = acceptor.clone();
-            let counter = counter.clone();
+            let counter = Arc::clone(&counter);
             tokio::spawn(async move {
                 if let Ok(mut tls) = acceptor.accept(tcp).await {
                     counter.fetch_add(1, Ordering::SeqCst);
@@ -661,7 +661,7 @@ async fn a_tenant_serves_its_endpoint_with_the_runtime_identity() {
     let (app, hash, _) = app_with_secret(&h, b"v1").await;
     let (runtime, _) = start_runtime(&h, config(&h, vec![h.url.clone()]));
     runtime.attest().await.unwrap();
-    let socket = Socket::start(runtime.clone());
+    let socket = Socket::start(Arc::clone(&runtime));
 
     let client = RuntimeSocket::at(&socket.path);
     let identity = client.identity().await.unwrap();
@@ -725,7 +725,7 @@ async fn a_demonstration_app_proves_its_identity_with_its_derived_key() {
     let hash = h.insert_capture_revision(app, &admin).await;
     let (runtime, _) = start_runtime(&h, config(&h, vec![h.url.clone()]));
     runtime.attest().await.unwrap();
-    let socket = Socket::start(runtime.clone());
+    let socket = Socket::start(Arc::clone(&runtime));
 
     let identity = RuntimeSocket::at(&socket.path).identity().await.unwrap();
     let cert = Arc::new(tls::InstanceCert::new(&identity).unwrap());
@@ -812,7 +812,7 @@ async fn a_tenant_receives_its_app_key_through_the_runtime() {
     let (app, _, _) = app_with_secret(&h, b"v1").await;
     let (runtime, _) = start_runtime(&h, config(&h, vec![h.url.clone()]));
     runtime.attest().await.unwrap();
-    let socket = Socket::start(runtime.clone());
+    let socket = Socket::start(Arc::clone(&runtime));
 
     let client = RuntimeSocket::at(&socket.path);
     let first = client.key("connectors").await.unwrap();
@@ -849,7 +849,7 @@ async fn a_wrapped_endpoint_is_served_with_the_instance_leaf() {
     let (port, _) = start_plain_service().await;
     let (runtime, _) = start_runtime(&h, config_with_upstream(&h, port));
     runtime.attest().await.unwrap();
-    let (socket, addr) = Socket::with_endpoint(runtime.clone()).await;
+    let (socket, addr) = Socket::with_endpoint(Arc::clone(&runtime)).await;
 
     let mut config = hybrid_client(&h);
     config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
@@ -930,15 +930,17 @@ async fn a_caller_pinned_endpoint_serves_only_listed_apps_and_answers_ready_in_p
                 ..config_with_upstream(h, port)
             };
             let (runtime, _) = start_runtime(h, config);
-            let probe = proxy::serve_probe(runtime.clone(), local).await.unwrap();
+            let probe = proxy::serve_probe(Arc::clone(&runtime), local)
+                .await
+                .unwrap();
             runtime.attest().await.unwrap();
-            let endpoint = proxy::Endpoint::bind(runtime.clone(), runtime.config(), local)
+            let endpoint = proxy::Endpoint::bind(Arc::clone(&runtime), runtime.config(), local)
                 .await
                 .unwrap()
                 .unwrap();
             let addrs = (endpoint.local_addr().unwrap(), probe);
             (
-                runtime.clone(),
+                Arc::clone(&runtime),
                 Socket::serve(runtime, Some(endpoint)),
                 addrs,
             )
@@ -997,11 +999,11 @@ async fn a_refused_first_attestation_is_retried_and_named_by_ready() {
         return;
     };
     let (runtime, _) = start_runtime(&h, config_with_upstream(&h, 1));
-    let probe = proxy::serve_probe(runtime.clone(), "127.0.0.1:0".parse().unwrap())
+    let probe = proxy::serve_probe(Arc::clone(&runtime), "127.0.0.1:0".parse().unwrap())
         .await
         .unwrap();
     let first = tokio::spawn({
-        let runtime = runtime.clone();
+        let runtime = Arc::clone(&runtime);
         async move { runtime.attest_first().await }
     });
     let refused = (503, "attestation_unknown".to_owned());
@@ -1032,7 +1034,7 @@ async fn a_client_without_the_hybrid_group_is_refused() {
     let (port, _) = start_plain_service().await;
     let (runtime, _) = start_runtime(&h, config_with_upstream(&h, port));
     runtime.attest().await.unwrap();
-    let (socket, addr) = Socket::with_endpoint(runtime.clone()).await;
+    let (socket, addr) = Socket::with_endpoint(Arc::clone(&runtime)).await;
 
     let ca_der = tls::cert_from_pem(&h.ca_pem).unwrap().to_vec();
     let tcp = TcpStream::connect(addr).await.unwrap();
@@ -1072,7 +1074,7 @@ async fn a_websocket_upgrade_and_an_h2_preface_pass_through() {
     let (port, mut received) = start_plain_service().await;
     let (runtime, _) = start_runtime(&h, config_with_upstream(&h, port));
     runtime.attest().await.unwrap();
-    let (socket, addr) = Socket::with_endpoint(runtime.clone()).await;
+    let (socket, addr) = Socket::with_endpoint(Arc::clone(&runtime)).await;
     let client = Arc::new(hybrid_client(&h));
 
     let mut ws = connect(addr, &client).await.unwrap();
@@ -1189,11 +1191,13 @@ async fn forwarder(h: &Harness, url: &str, revision: ComposeHash) -> (Arc<Runtim
     };
     let (runtime, _) = start_runtime(h, config);
     runtime.attest().await.unwrap();
-    let forwarder =
-        alpha_runtime::inference::Forwarder::bind(runtime.clone(), "127.0.0.1:0".parse().unwrap())
-            .await
-            .unwrap()
-            .expect("the config names a front");
+    let forwarder = alpha_runtime::inference::Forwarder::bind(
+        Arc::clone(&runtime),
+        "127.0.0.1:0".parse().unwrap(),
+    )
+    .await
+    .unwrap()
+    .expect("the config names a front");
     let addr = forwarder.local_addr().unwrap();
     tokio::spawn(forwarder.serve(std::future::pending()));
     (runtime, addr)
@@ -1219,7 +1223,7 @@ async fn the_inference_forwarder_presents_the_leaf_without_the_apps_bearer_and_s
     let (_, hash, _) = app_with_secret(&h, b"v1").await;
     // Another Instance of the capture's Revision stands in for the front.
     let (front, _) = start_runtime(&h, config(&h, vec![h.url.clone()]));
-    let served = front.attest().await.unwrap().certified.clone();
+    let served = Arc::clone(&front.attest().await.unwrap().certified);
     let (release, released) = tokio::sync::oneshot::channel();
     let (url, mut requests) = inference_front(&h, served, released).await;
     let (runtime, addr) = forwarder(&h, &url, hash).await;
@@ -1274,7 +1278,7 @@ async fn the_inference_forwarder_refuses_a_front_of_an_unpinned_revision() {
     };
     app_with_secret(&h, b"v1").await;
     let (front, _) = start_runtime(&h, config(&h, vec![h.url.clone()]));
-    let served = front.attest().await.unwrap().certified.clone();
+    let served = Arc::clone(&front.attest().await.unwrap().certified);
     let (_release, released) = tokio::sync::oneshot::channel();
     let (url, mut requests) = inference_front(&h, served, released).await;
     let (_, addr) = forwarder(&h, &url, alpha_core::compose_hash("another front")).await;
@@ -1298,7 +1302,7 @@ async fn the_endpoint_serves_a_renewed_leaf_without_dropping_open_connections() 
     let (port, _) = start_plain_service().await;
     let (runtime, _) = start_runtime(&h, config_with_upstream(&h, port));
     runtime.attest().await.unwrap();
-    let (socket, addr) = Socket::with_endpoint(runtime.clone()).await;
+    let (socket, addr) = Socket::with_endpoint(Arc::clone(&runtime)).await;
     // rustls' default client keeps a session cache and resumes whenever the server lets it.
     let client = Arc::new(hybrid_client(&h));
 
@@ -1332,7 +1336,7 @@ async fn an_expired_leaf_is_not_served() {
     let (port, _) = start_plain_service().await;
     let (runtime, clock) = start_runtime(&h, config_with_upstream(&h, port));
     runtime.attest().await.unwrap();
-    let (socket, addr) = Socket::with_endpoint(runtime.clone()).await;
+    let (socket, addr) = Socket::with_endpoint(Arc::clone(&runtime)).await;
     // The client's clock stays at the leaf's birth, so only the runtime can refuse.
     let client = Arc::new(hybrid_client(&h));
 
@@ -1361,7 +1365,7 @@ async fn an_unreachable_upstream_closes_the_connection_and_the_proxy_keeps_servi
     drop(spare);
     let (runtime, _) = start_runtime(&h, config_with_upstream(&h, port));
     runtime.attest().await.unwrap();
-    let (socket, addr) = Socket::with_endpoint(runtime.clone()).await;
+    let (socket, addr) = Socket::with_endpoint(Arc::clone(&runtime)).await;
     let client = Arc::new(hybrid_client(&h));
 
     let mut tls = connect(addr, &client).await.unwrap();
@@ -1386,7 +1390,7 @@ async fn a_revoked_revision_closes_proxied_connections() {
     let (port, _) = start_plain_service().await;
     let (runtime, _) = start_runtime(&h, config_with_upstream(&h, port));
     runtime.attest().await.unwrap();
-    let (mut socket, addr) = Socket::with_endpoint(runtime.clone()).await;
+    let (mut socket, addr) = Socket::with_endpoint(Arc::clone(&runtime)).await;
     let client = Arc::new(hybrid_client(&h));
     let mut ws = connect(addr, &client).await.unwrap();
     upgrade(&mut ws).await;
@@ -1421,7 +1425,7 @@ async fn sigterm_drains_then_closes() {
     let (port, _) = start_plain_service().await;
     let (runtime, _) = start_runtime(&h, config_with_upstream(&h, port));
     runtime.attest().await.unwrap();
-    let (mut socket, addr) = Socket::with_endpoint(runtime.clone()).await;
+    let (mut socket, addr) = Socket::with_endpoint(Arc::clone(&runtime)).await;
     let client = Arc::new(hybrid_client(&h));
     let mut idle = connect(addr, &client).await.unwrap();
     upgrade(&mut idle).await;
@@ -1668,7 +1672,7 @@ async fn revoked_revision_ends_the_runtime_with_78() {
     let (app, hash, admin) = app_with_secret(&h, b"v1").await;
     let (runtime, _) = start_runtime(&h, config(&h, vec![h.url.clone()]));
     runtime.attest().await.unwrap();
-    let mut socket = Socket::start(runtime.clone());
+    let mut socket = Socket::start(Arc::clone(&runtime));
     let model_key = format!("/v1/secrets/{app}.model-key");
     let (status, _) = socket.get(&model_key).await;
     assert_eq!(status, 200);
@@ -1711,7 +1715,7 @@ async fn a_revoked_revision_is_refused_its_key_and_ends_the_runtime_with_78() {
     let (_, hash, admin) = app_with_secret(&h, b"v1").await;
     let (runtime, _) = start_runtime(&h, config(&h, vec![h.url.clone()]));
     runtime.attest().await.unwrap();
-    let mut socket = Socket::start(runtime.clone());
+    let mut socket = Socket::start(Arc::clone(&runtime));
     let (status, _) = socket.get("/v1/keys/connectors").await;
     assert_eq!(status, 200);
 

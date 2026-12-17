@@ -85,7 +85,7 @@ async fn run() -> Result<Exit, Error> {
     )?;
     // Without the probe nothing would report a retried refusal, and the exit code is the signal.
     let attested = if names_upstream {
-        proxy::serve_probe(runtime.clone(), ([0, 0, 0, 0], PROBE_PORT).into()).await?;
+        proxy::serve_probe(Arc::clone(&runtime), ([0, 0, 0, 0], PROBE_PORT).into()).await?;
         runtime.attest_first().await?
     } else {
         runtime.attest().await?
@@ -116,12 +116,13 @@ async fn run() -> Result<Exit, Error> {
     )
     .map_err(socket)?;
     let tls = proxy::Endpoint::bind(
-        runtime.clone(),
+        Arc::clone(&runtime),
         &endpoint_config,
         ([0, 0, 0, 0], TLS_PORT).into(),
     )
     .await?;
-    let inference = inference::Forwarder::bind(runtime.clone(), inference::ADDR.into()).await?;
+    let inference =
+        inference::Forwarder::bind(Arc::clone(&runtime), inference::ADDR.into()).await?;
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
         .map_err(|e| Error::Socket(format!("SIGTERM handler: {e}")))?;
     let shutdown = async move {

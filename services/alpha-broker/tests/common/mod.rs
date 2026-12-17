@@ -981,7 +981,7 @@ impl FakeProviders {
             .route(DROPBOX_REVOKE, post(bearer_revoke))
             .fallback(data)
             .layer(DefaultBodyLimit::disable())
-            .with_state(state.clone());
+            .with_state(Arc::clone(&state));
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let acceptor = TlsAcceptor::from(Arc::new(config));
@@ -1231,7 +1231,7 @@ pub(crate) async fn harness() -> Option<Harness> {
         revisions: vec![revision],
     };
     let state = app_state(&pool, &fake, &own, &own_chain);
-    let app = router(state.clone());
+    let app = router(Arc::clone(&state));
     let broker = start_broker(
         &ca,
         Identity {
@@ -1344,7 +1344,7 @@ impl Harness {
     /// The broker as a restart leaves it: the same database, no channels.
     pub(crate) fn restart(&mut self) {
         self.state = app_state(&self.pool, &self.fake, &self.own, &self.own_chain);
-        self.app = router(self.state.clone());
+        self.app = router(Arc::clone(&self.state));
     }
 
     /// One request through the router; fails the test if the reply carries a token or secret.

@@ -10,7 +10,7 @@ clippy	borrow_as_ptr	4
 clippy	case_sensitive_file_extension_comparisons	1
 clippy	cast_possible_truncation	17
 clippy	cast_sign_loss	3
-clippy	clone_on_ref_ptr	96
+clippy	clone_on_ref_ptr	3
 clippy	default_trait_access	17
 clippy	doc_markdown	60
 clippy	duration_suboptimal_units	69

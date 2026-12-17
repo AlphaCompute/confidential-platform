@@ -695,7 +695,7 @@ impl Runtime {
         *self.attest_error.lock() = None;
         attested.attestation = self.attestation(evidence, nonce).await;
         let attested = Arc::new(attested);
-        *self.attested.write() = Some(attested.clone());
+        *self.attested.write() = Some(Arc::clone(&attested));
         Ok(attested)
     }
 
@@ -708,12 +708,12 @@ impl Runtime {
             self.config.kms_endpoints.clone(),
             pin.clone(),
             None,
-            self.time.clone(),
+            Arc::clone(&self.time),
         )?;
         let (reply, evidence, nonce) = kms
             .attest(&self.spki, async |nonce| {
                 let report_data = alpha_attest::report_data(&self.spki, &nonce, None);
-                let source = self.evidence.clone();
+                let source = Arc::clone(&self.evidence);
                 let quote = tokio::task::spawn_blocking(move || source(&report_data));
                 tokio::time::timeout(QUOTE_TIMEOUT, quote)
                     .await
@@ -833,7 +833,7 @@ impl Runtime {
                 chain: chain.clone(),
                 pkcs8: self.pkcs8.to_vec(),
             }),
-            self.time.clone(),
+            Arc::clone(&self.time),
         )?;
         Ok(Attested {
             identity,

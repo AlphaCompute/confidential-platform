@@ -13,6 +13,7 @@ mod common;
 mod sealed_put;
 
 use std::fs;
+use std::sync::Arc;
 use std::time::Duration;
 
 use alpha_channel::receipt;
@@ -57,7 +58,7 @@ async fn bootstrap_once_unseal_with_two_shares_and_sealed_gate() {
         h.pool.clone(),
         &h.release.url,
         &h.release.key,
-        h.node.clock.clone(),
+        Arc::clone(&h.node.clock),
         KEYED,
     )
     .await;
@@ -1704,7 +1705,7 @@ async fn a_kata_node_takes_the_database_only_from_genesis_and_its_root() {
             pool,
             &release.url,
             &release.key,
-            std::sync::Arc::new(move || now),
+            Arc::new(move || now),
             KEYED,
         )
     };

@@ -506,7 +506,7 @@ mod tests {
         let start = UNIX_EPOCH + Duration::from_secs(1_000_000);
         let clock_cell = Arc::new(parking_lot::Mutex::new(start));
         let clock: Clock = {
-            let cell = clock_cell.clone();
+            let cell = Arc::clone(&clock_cell);
             Arc::new(move || *cell.lock())
         };
         let upstream = Upstream::build(&test_config(&base, &["m1"]), clock, Duration::from_secs(5))
@@ -549,11 +549,11 @@ mod tests {
         );
         let (a, b) = tokio::join!(
             {
-                let upstream = upstream.clone();
+                let upstream = Arc::clone(&upstream);
                 async move { upstream.verified("m1").await }
             },
             {
-                let upstream = upstream.clone();
+                let upstream = Arc::clone(&upstream);
                 async move { upstream.verified("m1").await }
             }
         );
@@ -603,8 +603,8 @@ mod tests {
         let hits = Arc::new(AtomicUsize::new(0));
         let last_auth = Arc::new(parking_lot::Mutex::new(None));
         let app = axum::Router::new().fallback({
-            let hits = hits.clone();
-            let last_auth = last_auth.clone();
+            let hits = Arc::clone(&hits);
+            let last_auth = Arc::clone(&last_auth);
             move |headers: axum::http::HeaderMap| async move {
                 hits.fetch_add(1, Ordering::SeqCst);
                 *last_auth.lock() = headers

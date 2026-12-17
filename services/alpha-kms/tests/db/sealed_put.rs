@@ -103,10 +103,9 @@ async fn a_sealed_put_with_a_tampered_frame_or_ticket_is_malformed_and_stores_no
 #[tokio::test]
 async fn a_sealed_put_after_its_ticket_expires_is_refused() {
     let start = captured_at(KEYED);
-    let clock = std::sync::Arc::new(std::sync::Mutex::new(start));
-    let shared = clock.clone();
-    let Some(h) = harness_with_clock(std::sync::Arc::new(move || *shared.lock().unwrap())).await
-    else {
+    let clock = Arc::new(std::sync::Mutex::new(start));
+    let shared = Arc::clone(&clock);
+    let Some(h) = harness_with_clock(Arc::new(move || *shared.lock().unwrap())).await else {
         return;
     };
     let admin = h.register_key(&h.root, 83).await;

@@ -217,7 +217,7 @@ mod tests {
         })
         .unwrap();
         let leaf = node.server_cert.leaf_der().unwrap();
-        tokio::spawn(run(node.clone()));
+        tokio::spawn(run(Arc::clone(&node)));
         tokio::time::sleep(RELOAD_EVERY + Duration::from_secs(1)).await;
         assert_ne!(node.server_cert.leaf_der().unwrap(), leaf);
     }

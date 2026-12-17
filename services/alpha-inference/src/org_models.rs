@@ -164,7 +164,7 @@ impl Clients {
         if let Some((pinned, client)) = cached.get(&slot)
             && pinned == server
         {
-            return Ok(client.clone());
+            return Ok(Arc::clone(client));
         }
         let pin = Pin::CaAndInstanceRevisions(
             self.kms_ca.clone(),
@@ -174,10 +174,10 @@ impl Clients {
         let client = Arc::new(own::Server::new(
             &server.url,
             pin,
-            self.leaf.clone(),
+            Arc::clone(&self.leaf),
             crate::COMPLETION_TIMEOUT,
         )?);
-        cached.insert(slot, (server.clone(), client.clone()));
+        cached.insert(slot, (server.clone(), Arc::clone(&client)));
         Ok(client)
     }
 }

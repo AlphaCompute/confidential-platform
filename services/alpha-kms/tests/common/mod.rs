@@ -127,7 +127,7 @@ impl ReleaseServer {
     pub(crate) async fn start(document: Value) -> Self {
         let key = SigningKey::from_bytes(&[42u8; 32]);
         let document = Arc::new(RwLock::new(document));
-        let (doc, signer) = (document.clone(), key.clone());
+        let (doc, signer) = (Arc::clone(&document), key.clone());
         let app = axum::Router::new().route(
             "/platform.json",
             axum::routing::get(move || {
@@ -276,8 +276,8 @@ pub(crate) async fn start_node_on(
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("https://{}", listener.local_addr().unwrap());
     let (tx, rx) = tokio::sync::oneshot::channel::<()>();
-    let app = alpha_kms::router(node.clone());
-    let cert = node.server_cert.clone();
+    let app = alpha_kms::router(Arc::clone(&node));
+    let cert = Arc::clone(&node.server_cert);
     tokio::spawn(async move {
         alpha_client::tls::serve(listener, tls::server_config(cert).unwrap(), app, async {
             let _ = rx.await;

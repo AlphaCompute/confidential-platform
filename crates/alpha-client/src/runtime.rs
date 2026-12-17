@@ -332,9 +332,10 @@ impl Instance {
         F: Future<Output = Result<(), E>>,
         E: Display,
     {
+        let cert = Arc::clone(&self.cert);
         let config = match clients {
-            Clients::Any => tls::server_config(self.cert.clone())?,
-            Clients::Kms => tls::mtls_server_config(self.cert.clone(), self.kms_ca.clone())?,
+            Clients::Any => tls::server_config(cert)?,
+            Clients::Kms => tls::mtls_server_config(cert, self.kms_ca.clone())?,
         };
         let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
             .map_err(|e| Error::Connect(format!("sigterm: {e}")))?;

@@ -145,8 +145,8 @@ pub(crate) async fn spawn_fake_upstream(
         report_hits: Arc::new(AtomicUsize::new(0)),
         completions_hits: Arc::new(AtomicUsize::new(0)),
     };
-    let report_hits = state.report_hits.clone();
-    let completions_hits = state.completions_hits.clone();
+    let report_hits = Arc::clone(&state.report_hits);
+    let completions_hits = Arc::clone(&state.completions_hits);
     let app = Router::new()
         .route("/attestation/report", get(report_route))
         .route("/chat/completions", post(completions_route))

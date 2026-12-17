@@ -196,12 +196,12 @@ pub struct AppState {
 
 impl AppState {
     fn app_slot(&self, org_id: Uuid) -> Result<OwnedSemaphorePermit, Error> {
-        let slots = self
-            .app_slots
-            .lock()
-            .entry(org_id)
-            .or_insert_with(|| Arc::new(Semaphore::new(self.config.app_concurrency_per_org)))
-            .clone();
+        let slots = Arc::clone(
+            self.app_slots
+                .lock()
+                .entry(org_id)
+                .or_insert_with(|| Arc::new(Semaphore::new(self.config.app_concurrency_per_org))),
+        );
         slots.try_acquire_owned().map_err(|_| Error::Busy)
     }
 }

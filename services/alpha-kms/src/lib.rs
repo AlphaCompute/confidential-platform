@@ -312,7 +312,7 @@ impl Node {
 
     pub fn intermediates(&self) -> Result<Arc<Intermediates>, ApiError> {
         match &*self.phase.read() {
-            Phase::Serving(keys) => Ok(keys.clone()),
+            Phase::Serving(keys) => Ok(Arc::clone(keys)),
             Phase::Sealed { .. } => Err(ApiError::new("sealed", "node is sealed")),
         }
     }
@@ -397,7 +397,7 @@ pub fn router(node: Arc<Node>) -> Router {
         .route("/v1/node/bootstrap", post(node::bootstrap))
         .route("/v1/node/unseal", post(node::unseal))
         .route("/v1/node/join", post(node::join))
-        .layer(middleware::from_fn_with_state(node.clone(), gate))
+        .layer(middleware::from_fn_with_state(Arc::clone(&node), gate))
         .fallback(|| async { ApiError::not_found("no such route").into_response() })
         .with_state(node)
 }

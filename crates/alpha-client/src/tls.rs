@@ -699,7 +699,7 @@ mod tests {
         let identity2 = new_leaf(&ca_key, &ca_cert, 2);
 
         let cert = Arc::new(InstanceCert::new(&identity1).unwrap());
-        let acceptor = TlsAcceptor::from(server_config(cert.clone()).unwrap());
+        let acceptor = TlsAcceptor::from(server_config(Arc::clone(&cert)).unwrap());
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move {
@@ -722,7 +722,7 @@ mod tests {
         // A burst of handshakes races the swap; each sees one whole chain, never a mix of the
         // two — the resolver swaps a single Arc under a lock, so there is nothing to tear.
         let swap = {
-            let cert = cert.clone();
+            let cert = Arc::clone(&cert);
             tokio::spawn(async move { cert.replace(&identity2).unwrap() })
         };
         let mut handles = Vec::new();

@@ -52,7 +52,7 @@ async fn run() -> Result<(), Error> {
         inference_bearer: parking_lot::RwLock::new(read_bearer(runtime).await?),
         front,
     });
-    let (app, metrics) = alpha_client::metrics::serve(router(state.clone()))
+    let (app, metrics) = alpha_client::metrics::serve(router(Arc::clone(&state)))
         .await
         .map_err(|e| Error::internal(format!("metrics: {e}")))?;
 
