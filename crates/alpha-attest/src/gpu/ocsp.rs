@@ -28,7 +28,7 @@ const SHA384_ID: [u8; 15] = [
 const NONCE_OID: [u8; 9] = [0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x30, 0x01, 0x02];
 const BASIC_OID: [u8; 9] = [0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x30, 0x01, 0x01];
 /// How far the responder's clock may run ahead of ours.
-const SKEW: Duration = Duration::from_secs(300);
+const SKEW: Duration = Duration::from_mins(5);
 
 fn failed(what: impl Into<String>) -> AppraisalError {
     AppraisalError::Failed(format!("ocsp: {}", what.into()))
@@ -466,7 +466,7 @@ mod tests {
             )
         };
         // 2026-10-19 12:00 UTC, inside the responses' validity.
-        let now = std::time::UNIX_EPOCH + Duration::from_secs(1_792_411_200);
+        let now = std::time::UNIX_EPOCH + Duration::from_hours(497_892);
         let good = der(0x80, &[]).unwrap();
         let check = |response: Vec<u8>| query.check(&response, &NONCE, now);
         check(response(&query, &ca, ocsp(), &good, &[])).unwrap();

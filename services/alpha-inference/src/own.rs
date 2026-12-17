@@ -72,7 +72,7 @@ pub fn servers(
         .iter()
         .map(|(model, server)| {
             let pin = Pin::CaAndInstanceRevisions(kms_ca.clone(), server.revisions.clone(), None);
-            let server = Server::new(&server.url, pin, leaf.clone(), completion_timeout)?;
+            let server = Server::new(&server.url, pin, Arc::clone(&leaf), completion_timeout)?;
             Ok((model.clone(), Arc::new(server)))
         })
         .collect()
@@ -236,7 +236,7 @@ mod tests {
 
     impl ResolvesClientCert for Fixed {
         fn resolve(&self, _: &[&[u8]], _: &[rustls::SignatureScheme]) -> Option<Arc<CertifiedKey>> {
-            Some(self.0.clone())
+            Some(Arc::clone(&self.0))
         }
         fn has_certs(&self) -> bool {
             true
@@ -245,7 +245,7 @@ mod tests {
 
     impl ResolvesServerCert for Fixed {
         fn resolve(&self, _: ClientHello<'_>) -> Option<Arc<CertifiedKey>> {
-            Some(self.0.clone())
+            Some(Arc::clone(&self.0))
         }
     }
 
@@ -307,7 +307,7 @@ mod tests {
         delay: Duration,
     ) -> (String, Arc<AtomicUsize>) {
         let hits = Arc::new(AtomicUsize::new(0));
-        let counted = hits.clone();
+        let counted = Arc::clone(&hits);
         let app = Router::new()
             .route(
                 "/v1/models",

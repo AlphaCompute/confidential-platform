@@ -38,12 +38,12 @@ pub const WRITE_BODY_LIMIT: usize = 16 << 20;
 const MAX_GRANT_CONNECTIONS: usize = 16;
 
 /// An access token is used until this long before the provider says it expires.
-const EXPIRY_MARGIN: Duration = Duration::from_secs(60);
+const EXPIRY_MARGIN: Duration = Duration::from_mins(1);
 
 // ponytail: a refresh reply without `expires_in` is trusted for an hour, so a token revoked or
 // shorter-lived than that is noticed only when the provider answers 401, which drops it and
 // retries once. The upgrade is each row naming its provider's documented lifetime.
-const DEFAULT_LIFETIME: Duration = Duration::from_secs(3600);
+const DEFAULT_LIFETIME: Duration = Duration::from_hours(1);
 
 /// A 16 MiB export can take longer than the client's default timeout.
 const SEND_TIMEOUT: Duration = Duration::from_secs(100);

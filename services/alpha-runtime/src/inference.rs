@@ -59,7 +59,7 @@ impl Forwarder {
             .ok_or(Error::NotAttested)?;
         let builder = alpha_client::renewing_client(
             Pin::CaAndInstanceRevisions(ca, front.revisions, None),
-            Arc::new(CurrentLeaf(runtime.clone())),
+            Arc::new(CurrentLeaf(Arc::clone(&runtime))),
             runtime.time.clone(),
         )?;
         // No overall timeout: the front bounds a completion itself, and any shorter bound here

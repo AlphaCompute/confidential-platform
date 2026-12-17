@@ -1,4 +1,6 @@
+//! ```sh
 //! cargo run -p alpha-attest --example fetch_collateral -- <pccs-url> <quote.hex> > collateral.json
+//! ```
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), String> {

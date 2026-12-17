@@ -138,11 +138,13 @@ impl InstanceEvidence {
 mod base64url {
     use super::*;
 
-    pub fn serialize<S: Serializer>(bytes: &[u8], serializer: S) -> Result<S::Ok, S::Error> {
+    pub(crate) fn serialize<S: Serializer>(bytes: &[u8], serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(&BASE64_URL_SAFE_NO_PAD.encode(bytes))
     }
 
-    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<u8>, D::Error> {
+    pub(crate) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Vec<u8>, D::Error> {
         let s = String::deserialize(deserializer)?;
         BASE64_URL_SAFE_NO_PAD
             .decode(s)
@@ -588,7 +590,7 @@ pub fn init_data_digest(mr_config_id: &[u8; 48]) -> Result<ComposeHash, InitData
     }
 }
 
-/// SEPT_VE_DISABLE alone. Compared whole, not as a mask, so DEBUG, MIGRATABLE, PKS, KL or
+/// `SEPT_VE_DISABLE` alone. Compared whole, not as a mask, so DEBUG, MIGRATABLE, PKS, KL or
 /// PERFMON appearing after a QEMU or Kata config change is refused too.
 const KATA_TD_ATTRIBUTES: u64 = 0x1000_0000;
 
@@ -974,7 +976,7 @@ mod tests {
         assert!(on_cpu.is_some_and(|e| e.contains("pins GPUs but passes none")));
         let none = parse(&|d| {
             d["kata_reference_values"][1]["gpus"] =
-                serde_json::json!({ "count": 0, "reference_values": [] })
+                serde_json::json!({ "count": 0, "reference_values": [] });
         });
         assert!(none.is_some());
     }

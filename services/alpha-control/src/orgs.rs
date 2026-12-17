@@ -20,20 +20,20 @@ const LINKS_MAX: usize = 16;
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct Link {
+pub(crate) struct Link {
     pub issuer: String,
     pub external_id: String,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct DeployKeyRequest {
+pub(crate) struct DeployKeyRequest {
     pub scopes: Vec<String>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct NewOrg {
+pub(crate) struct NewOrg {
     pub name: String,
     pub owner_email: String,
     #[serde(default)]
@@ -81,7 +81,7 @@ fn deploy_scopes(scopes: &[String]) -> Result<(), Error> {
 
 const LINK_TAKEN: Error = Error::Conflict("a link names another Organization or repeats");
 
-pub async fn create(
+pub(crate) async fn create(
     State(state): State<Arc<AppState>>,
     caller: Caller,
     body: Result<Json<NewOrg>, JsonRejection>,
@@ -253,7 +253,7 @@ async fn insert(
 }
 
 /// Operator only: every key of the Organization stops working at once. Its id stays claimed.
-pub async fn disable(
+pub(crate) async fn disable(
     State(state): State<Arc<AppState>>,
     caller: Caller,
     Path(org_id): Path<Uuid>,
@@ -277,7 +277,7 @@ pub async fn disable(
 }
 
 /// The operator, or a key with `org:admin` in the same Organization.
-pub async fn revoke_key(
+pub(crate) async fn revoke_key(
     State(state): State<Arc<AppState>>,
     caller: Caller,
     Path((org_id, key_id)): Path<(Uuid, Uuid)>,

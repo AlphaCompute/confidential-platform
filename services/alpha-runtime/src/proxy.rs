@@ -95,13 +95,13 @@ impl std::fmt::Debug for CurrentLeaf {
 
 impl ResolvesServerCert for CurrentLeaf {
     fn resolve(&self, _: ClientHello<'_>) -> Option<Arc<CertifiedKey>> {
-        self.0.attested().map(|a| a.certified.clone())
+        self.0.attested().map(|a| Arc::clone(&a.certified))
     }
 }
 
 impl rustls::client::ResolvesClientCert for CurrentLeaf {
     fn resolve(&self, _: &[&[u8]], _: &[rustls::SignatureScheme]) -> Option<Arc<CertifiedKey>> {
-        self.0.attested().map(|a| a.certified.clone())
+        self.0.attested().map(|a| Arc::clone(&a.certified))
     }
 
     fn has_certs(&self) -> bool {
@@ -179,7 +179,7 @@ fn select<'a>(
     attested: bool,
     hello: &ClientHello<'_>,
 ) -> Option<(Handshake<'a>, Arc<ServerConfig>)> {
-    let instance = Some((Handshake::Instance, configs.instance.clone()));
+    let instance = Some((Handshake::Instance, Arc::clone(&configs.instance)));
     let Some((name, edge)) = &configs.public else {
         return instance;
     };
@@ -195,7 +195,7 @@ fn select<'a>(
                 let http = hello
                     .alpn()
                     .is_some_and(|mut offered| offered.any(|p| p == b"http/1.1"));
-                let config = public_config(cert.clone(), http.then_some(&b"http/1.1"[..]))?;
+                let config = public_config(Arc::clone(&cert), http.then_some(&b"http/1.1"[..]))?;
                 Some((Handshake::Public(name, cert), config))
             }
             None => instance,
@@ -252,7 +252,7 @@ impl Endpoint {
         };
         let callers = config.tls_callers.clone().into();
         let configs = Arc::new(Configs {
-            instance: server_config(runtime.clone(), !config.tls_callers.is_empty())?,
+            instance: server_config(Arc::clone(&runtime), !config.tls_callers.is_empty())?,
             public: config.public.clone().map(|name| (name, Arc::default())),
         });
         Ok(Some(Self {
@@ -273,9 +273,9 @@ impl Endpoint {
     pub(crate) async fn serve(self, stop: impl Future<Output = Exit>) {
         let mut stop = std::pin::pin!(stop);
         let issuer = self.configs.public.as_ref().map(|(name, edge)| {
-            let (edge, name, runtime) = (edge.clone(), name.clone(), self.runtime.clone());
+            let (edge, name, runtime) = (Arc::clone(edge), name.clone(), Arc::clone(&self.runtime));
             tokio::spawn(async move {
-                acme::issue_forever(edge, name, edge_tls_key(&runtime).await).await
+                acme::issue_forever(edge, name, edge_tls_key(&runtime).await).await;
             })
         });
         let mut open = JoinSet::new();
@@ -293,11 +293,11 @@ impl Endpoint {
                 how = &mut stop => break how,
             };
             open.spawn(proxy(
-                self.configs.clone(),
-                self.runtime.clone(),
+                Arc::clone(&self.configs),
+                Arc::clone(&self.runtime),
                 tcp,
                 self.upstream.clone(),
-                self.callers.clone(),
+                Arc::clone(&self.callers),
             ));
         };
         drop(self.listener);

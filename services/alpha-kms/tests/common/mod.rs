@@ -28,24 +28,24 @@ use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use uuid::Uuid;
 
-pub const KEYED: &str = "phala-0.5.9-1c-2g-keyed";
-pub const DEV_KEYED: &str = "phala-dev-0.5.9-keyed";
-pub const KATA: &str = "b300-kata-4.0.0";
+pub(crate) const KEYED: &str = "phala-0.5.9-1c-2g-keyed";
+pub(crate) const DEV_KEYED: &str = "phala-dev-0.5.9-keyed";
+pub(crate) const KATA: &str = "b300-kata-4.0.0";
 
-pub fn testdata() -> PathBuf {
+pub(crate) fn testdata() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata")
 }
 
-pub fn read(capture: &str, name: &str) -> Vec<u8> {
+pub(crate) fn read(capture: &str, name: &str) -> Vec<u8> {
     let path = testdata().join("attest").join(capture).join(name);
     fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
-pub fn text(capture: &str, name: &str) -> String {
+pub(crate) fn text(capture: &str, name: &str) -> String {
     String::from_utf8(read(capture, name)).unwrap()
 }
 
-pub fn nonce_key() -> [u8; 32] {
+pub(crate) fn nonce_key() -> [u8; 32] {
     alpha_core::hex_bytes(
         fs::read_to_string(testdata().join("attest/capture/nonce_key.hex"))
             .unwrap()
@@ -54,20 +54,20 @@ pub fn nonce_key() -> [u8; 32] {
     .unwrap()
 }
 
-pub fn captured_at(capture: &str) -> SystemTime {
+pub(crate) fn captured_at(capture: &str) -> SystemTime {
     let t = chrono::DateTime::parse_from_rfc3339(text(capture, "captured_at.txt").trim()).unwrap();
     UNIX_EPOCH + Duration::from_secs(t.timestamp() as u64)
 }
 
 /// The instant the capture's nonce was minted (its first eight bytes): a node clocked to it
 /// mints exactly `nonce.bin` again.
-pub fn nonce_minted_at(capture: &str) -> SystemTime {
+pub(crate) fn nonce_minted_at(capture: &str) -> SystemTime {
     let nonce = read(capture, "nonce.bin");
     let ts = u64::from_be_bytes(nonce[..8].try_into().unwrap());
     UNIX_EPOCH + Duration::from_secs(ts)
 }
 
-pub fn evidence(capture: &str, kind: &str) -> Evidence {
+pub(crate) fn evidence(capture: &str, kind: &str) -> Evidence {
     Evidence {
         format: EVIDENCE_FORMAT.into(),
         quote: hex::decode(text(capture, &format!("quote.{kind}.hex")).trim()).unwrap(),
@@ -75,16 +75,16 @@ pub fn evidence(capture: &str, kind: &str) -> Evidence {
     }
 }
 
-pub fn b64(bytes: &[u8]) -> String {
+pub(crate) fn b64(bytes: &[u8]) -> String {
     BASE64_URL_SAFE_NO_PAD.encode(bytes)
 }
 
-pub fn spki_b64(key: &SigningKey) -> String {
+pub(crate) fn spki_b64(key: &SigningKey) -> String {
     b64(key.verifying_key().to_public_key_der().unwrap().as_bytes())
 }
 
 /// A fresh database per test, migrated.
-pub async fn fresh_database() -> Option<PgPool> {
+pub(crate) async fn fresh_database() -> Option<PgPool> {
     let admin_url = std::env::var("DATABASE_URL").ok()?;
     let admin = PgPoolOptions::new()
         .max_connections(1)
@@ -117,17 +117,17 @@ pub async fn fresh_database() -> Option<PgPool> {
     Some(pool)
 }
 
-pub struct ReleaseServer {
+pub(crate) struct ReleaseServer {
     pub url: String,
     pub document: Arc<RwLock<Value>>,
     pub key: SigningKey,
 }
 
 impl ReleaseServer {
-    pub async fn start(document: Value) -> Self {
+    pub(crate) async fn start(document: Value) -> Self {
         let key = SigningKey::from_bytes(&[42u8; 32]);
         let document = Arc::new(RwLock::new(document));
-        let (doc, signer) = (document.clone(), key.clone());
+        let (doc, signer) = (Arc::clone(&document), key.clone());
         let app = axum::Router::new().route(
             "/platform.json",
             axum::routing::get(move || {
@@ -142,12 +142,12 @@ impl ReleaseServer {
         Self { url, document, key }
     }
 
-    pub fn set(&self, document: Value) {
+    pub(crate) fn set(&self, document: Value) {
         *self.document.write().unwrap() = document;
     }
 }
 
-pub struct Harness {
+pub(crate) struct Harness {
     pub node: Arc<Node>,
     pub pool: PgPool,
     pub url: String,
@@ -169,7 +169,7 @@ impl Drop for Harness {
     }
 }
 
-pub fn node_identity(node: &Node) -> NodeIdentity {
+pub(crate) fn node_identity(node: &Node) -> NodeIdentity {
     NodeIdentity {
         runtime_spki: node.runtime_spki.clone(),
         xwing: node.xwing_key.public(),
@@ -177,19 +177,23 @@ pub fn node_identity(node: &Node) -> NodeIdentity {
 }
 
 /// The custodian CLI's client: pinned to the node's runtime key, so any clock passes.
-pub fn spki_client(url: &str, node: &Node) -> Client {
+pub(crate) fn spki_client(url: &str, node: &Node) -> Client {
     Client::new(vec![url.to_owned()], Pin::Spki(node.runtime_spki.clone())).unwrap()
 }
 
 /// Route 4's degenerate case: `org_id` beside the key, signed by the key itself.
-pub fn root_key_registration(org: impl Serialize, key: &SigningKey, now: SystemTime) -> Value {
+pub(crate) fn root_key_registration(
+    org: impl Serialize,
+    key: &SigningKey,
+    now: SystemTime,
+) -> Value {
     let payload = json!({ "org_id": org, "principal_id": PrincipalId::mint(),
                           "public_key": spki_b64(key), "label": "root key",
                           "issued_at": rfc3339(now) });
     json!(alpha_client::sign_self(context::ORG_ROOT_KEY, payload, key).unwrap())
 }
 
-pub fn custodian_pubs(custodians: &[PrivateKey]) -> [PublicKey; 3] {
+pub(crate) fn custodian_pubs(custodians: &[PrivateKey]) -> [PublicKey; 3] {
     custodians
         .iter()
         .map(PrivateKey::public)
@@ -198,7 +202,7 @@ pub fn custodian_pubs(custodians: &[PrivateKey]) -> [PublicKey; 3] {
         .unwrap()
 }
 
-pub fn client() -> reqwest::Client {
+pub(crate) fn client() -> reqwest::Client {
     reqwest::Client::builder()
         .danger_accept_invalid_certs(true)
         .build()
@@ -206,12 +210,12 @@ pub fn client() -> reqwest::Client {
 }
 
 /// Status and JSON body (`null` when the body is not JSON).
-pub async fn send(request: reqwest::RequestBuilder) -> (StatusCode, Value) {
+pub(crate) async fn send(request: reqwest::RequestBuilder) -> (StatusCode, Value) {
     let r = request.send().await.unwrap();
     (r.status(), r.json().await.unwrap_or(Value::Null))
 }
 
-pub fn client_with(identity_pem: &str) -> reqwest::Client {
+pub(crate) fn client_with(identity_pem: &str) -> reqwest::Client {
     reqwest::Client::builder()
         .danger_accept_invalid_certs(true)
         .identity(reqwest::Identity::from_pem(identity_pem.as_bytes()).unwrap())
@@ -222,7 +226,7 @@ pub fn client_with(identity_pem: &str) -> reqwest::Client {
 /// A node acting as the keyed capture's CVM: its event log and nonce key, the collateral captured
 /// beside `collateral_of`, and `clock` (the capture's time when a test attests with its quote, the
 /// wall clock when a pinned TLS client must accept the node's one-hour leaf).
-pub async fn start_node(
+pub(crate) async fn start_node(
     pool: PgPool,
     release_url: &str,
     release_key: &SigningKey,
@@ -240,7 +244,7 @@ pub async fn start_node(
     .await
 }
 
-pub async fn start_node_on(
+pub(crate) async fn start_node_on(
     substrate: alpha_tsm::Substrate,
     pool: PgPool,
     release_url: &str,
@@ -272,35 +276,35 @@ pub async fn start_node_on(
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("https://{}", listener.local_addr().unwrap());
     let (tx, rx) = tokio::sync::oneshot::channel::<()>();
-    let app = alpha_kms::router(node.clone());
-    let cert = node.server_cert.clone();
+    let app = alpha_kms::router(Arc::clone(&node));
+    let cert = Arc::clone(&node.server_cert);
     tokio::spawn(async move {
         alpha_client::tls::serve(listener, tls::server_config(cert).unwrap(), app, async {
             let _ = rx.await;
         })
-        .await
+        .await;
     });
     (node, base, tx)
 }
 
-pub fn platform_document(capture: &str) -> Value {
+pub(crate) fn platform_document(capture: &str) -> Value {
     serde_json::from_slice(&read(capture, "platform-document.json")).unwrap()
 }
 
 /// Bootstraps a fresh node on a fresh database through `alpha bootstrap`, then lets the pilot
 /// organization claim its identifier with a root key that signs for itself.
-pub async fn harness() -> Option<Harness> {
+pub(crate) async fn harness() -> Option<Harness> {
     let now = captured_at(KEYED);
     harness_with_clock(Arc::new(move || now)).await
 }
 
-pub async fn harness_with_clock(clock: Clock) -> Option<Harness> {
+pub(crate) async fn harness_with_clock(clock: Clock) -> Option<Harness> {
     harness_on(clock, KEYED, platform_document(KEYED)).await
 }
 
 /// A node at the Kata capture's time, with its collateral, and the Kata reference values and agent
 /// policy added to the keyed capture's platform document.
-pub async fn kata_harness() -> Option<Harness> {
+pub(crate) async fn kata_harness() -> Option<Harness> {
     let mut document = platform_document(KEYED);
     let kata = platform_document(KATA);
     document["kata_reference_values"] = kata["kata_reference_values"].clone();
@@ -310,7 +314,7 @@ pub async fn kata_harness() -> Option<Harness> {
 }
 
 /// A new organization claims its identifier with a root key that signs for itself.
-pub async fn claim_org(base: &str, now: SystemTime) -> (OrgId, (KeyId, SigningKey)) {
+pub(crate) async fn claim_org(base: &str, now: SystemTime) -> (OrgId, (KeyId, SigningKey)) {
     let org = OrgId::mint();
     let root_key = SigningKey::from_bytes(&[7u8; 32]);
     let (status, reply) = send(
@@ -326,7 +330,11 @@ pub async fn claim_org(base: &str, now: SystemTime) -> (OrgId, (KeyId, SigningKe
     )
 }
 
-pub async fn harness_on(clock: Clock, collateral_of: &str, document: Value) -> Option<Harness> {
+pub(crate) async fn harness_on(
+    clock: Clock,
+    collateral_of: &str,
+    document: Value,
+) -> Option<Harness> {
     let pool = fresh_database().await?;
     let release = ReleaseServer::start(document).await;
     let (node, base, shutdown) = start_node(
@@ -383,15 +391,15 @@ pub async fn harness_on(clock: Clock, collateral_of: &str, document: Value) -> O
 }
 
 impl Harness {
-    pub fn now(&self) -> SystemTime {
+    pub(crate) fn now(&self) -> SystemTime {
         self.node.now()
     }
 
-    pub fn signed(&self, ctx: &str, payload: Value, key: &(KeyId, SigningKey)) -> Value {
+    pub(crate) fn signed(&self, ctx: &str, payload: Value, key: &(KeyId, SigningKey)) -> Value {
         json!(alpha_client::sign(ctx, payload, key.0, &key.1).unwrap())
     }
 
-    pub async fn call(
+    pub(crate) async fn call(
         &self,
         method: reqwest::Method,
         path: &str,
@@ -405,12 +413,12 @@ impl Harness {
         .await
     }
 
-    pub async fn post(&self, path: &str, body: Value) -> (StatusCode, Value) {
+    pub(crate) async fn post(&self, path: &str, body: Value) -> (StatusCode, Value) {
         self.call(reqwest::Method::POST, path, body).await
     }
 
     /// Route 4 by `signer`: a new admin key for the organization.
-    pub async fn register_key(
+    pub(crate) async fn register_key(
         &self,
         signer: &(KeyId, SigningKey),
         seed: u8,
@@ -430,7 +438,7 @@ impl Harness {
 
     /// The capture's compose as a Revision of `app_id`, signed by `signer`, straight into the table
     /// (its Phala `name` is not a UUID, so route 1 would refuse it — the KMS never checks the form later).
-    pub async fn insert_capture_revision(
+    pub(crate) async fn insert_capture_revision(
         &self,
         app_id: AppId,
         signer: &(KeyId, SigningKey),
@@ -440,7 +448,7 @@ impl Harness {
     }
 
     /// `compose` as a Revision of `app_id`, signed by `signer`, straight into the table.
-    pub async fn insert_revision(
+    pub(crate) async fn insert_revision(
         &self,
         app_id: AppId,
         compose: String,
@@ -453,7 +461,7 @@ impl Harness {
     }
 
     /// `compose` as a Revision of `app_id` in `org` with `signature` by `key`, straight into the table.
-    pub async fn insert_signed_revision(
+    pub(crate) async fn insert_signed_revision(
         &self,
         org: OrgId,
         app_id: AppId,
@@ -469,7 +477,7 @@ impl Harness {
         hash
     }
 
-    pub async fn secrets_named(&self, name: &str) -> i64 {
+    pub(crate) async fn secrets_named(&self, name: &str) -> i64 {
         sqlx::query_scalar::<_, i64>("select count(*) from secrets where name = $1")
             .bind(name)
             .fetch_one(&self.pool)
@@ -477,7 +485,7 @@ impl Harness {
             .unwrap()
     }
 
-    pub async fn put_secret(
+    pub(crate) async fn put_secret(
         &self,
         name: &str,
         app_ids: &[AppId],
@@ -495,7 +503,7 @@ impl Harness {
     /// A put-Secret body whose value is sealed over a fresh `/v1/channel` handshake with this
     /// node, pinning the bootstrap CA and the node's Revision, for this harness's organization;
     /// returned unsent.
-    pub async fn sealed_body(
+    pub(crate) async fn sealed_body(
         &self,
         name: &str,
         app_ids: &[AppId],
@@ -512,7 +520,7 @@ impl Harness {
 
     /// `value` sealed for `org` over a fresh `/v1/channel` handshake with this node, pinning the
     /// bootstrap CA and the node's Revision: the `sealed` object of a put-Secret body.
-    pub async fn sealed(&self, payload: &Value, org: OrgId, value: &[u8]) -> Value {
+    pub(crate) async fn sealed(&self, payload: &Value, org: OrgId, value: &[u8]) -> Value {
         let (initiator, hello) = alpha_channel::handshake::Initiator::new().unwrap();
         let (status, reply) = self.post("/v1/channel", json!(hello)).await;
         assert_eq!(status, StatusCode::OK, "{reply}");
@@ -523,17 +531,17 @@ impl Harness {
         json!(alpha_channel::secret::seal(&mut channel, ticket, payload, org, value).unwrap())
     }
 
-    pub fn nonce(&self) -> String {
+    pub(crate) fn nonce(&self) -> String {
         b64(&read(KEYED, "nonce.bin"))
     }
 
-    pub async fn attest(&self, capture: &str) -> (StatusCode, Value) {
+    pub(crate) async fn attest(&self, capture: &str) -> (StatusCode, Value) {
         let body = json!({ "runtime_pubkey": b64(&read(capture, "runtime_spki.der")), "nonce": b64(&read(capture, "nonce.bin")), "evidence": evidence(capture, "instance") });
         self.post("/v1/attest", body).await
     }
 
     /// Attests and returns an HTTPS client holding the Instance's leaf and the capture's key.
-    pub async fn instance_client(&self) -> reqwest::Client {
+    pub(crate) async fn instance_client(&self) -> reqwest::Client {
         let (status, reply) = self.attest(KEYED).await;
         assert_eq!(status, StatusCode::OK, "{reply}");
         let leaf = reply["certificate_chain"][0].as_str().unwrap();
@@ -542,7 +550,7 @@ impl Harness {
 
     /// The key the KMS derives for `app` of this organization, from the node's intermediates
     /// and the organization's root key.
-    pub fn app_key(&self, app: AppId, purpose: &str) -> [u8; 32] {
+    pub(crate) fn app_key(&self, app: AppId, purpose: &str) -> [u8; 32] {
         let intermediates = self.node.intermediates().unwrap();
         let anchor = self.root.1.verifying_key().to_public_key_der().unwrap();
         let org_key =
@@ -551,7 +559,7 @@ impl Harness {
         *alpha_kms::keys::app_key(&org_key, app, purpose).unwrap()
     }
 
-    pub async fn audit(&self, action: &str) -> Vec<(i64, String, Value)> {
+    pub(crate) async fn audit(&self, action: &str) -> Vec<(i64, String, Value)> {
         sqlx::query!(
             "select seq, outcome, details from audit_log where action = $1 order by seq",
             action
@@ -567,7 +575,13 @@ impl Harness {
 
 /// Verifies `reply`'s receipt against the bootstrap CA and this node's Revision, checks that the
 /// signed response is the reply without `receipt`, and returns the receipt's leaf.
-pub fn verified(h: &Harness, reply: &Value, route: &str, request: &Value, expect: Value) -> String {
+pub(crate) fn verified(
+    h: &Harness,
+    reply: &Value,
+    route: &str,
+    request: &Value,
+    expect: Value,
+) -> String {
     let mut rest = reply.clone();
     let receipt = rest.as_object_mut().unwrap().remove("receipt").unwrap();
     let signed = receipt::verify(
@@ -585,29 +599,38 @@ pub fn verified(h: &Harness, reply: &Value, route: &str, request: &Value, expect
     receipt["certificate_chain"][0].as_str().unwrap().to_owned()
 }
 
-pub async fn derive(h: &Harness, client: &reqwest::Client, body: Value) -> (StatusCode, Value) {
+pub(crate) async fn derive(
+    h: &Harness,
+    client: &reqwest::Client,
+    body: Value,
+) -> (StatusCode, Value) {
     send(client.post(format!("{}/v1/keys/derive", h.url)).json(&body)).await
 }
 
 /// The passkey assertions captured on a Mac (iCloud Keychain).
-pub fn webauthn_vector() -> Value {
+pub(crate) fn webauthn_vector() -> Value {
     serde_json::from_slice(&fs::read(testdata().join("webauthn/mac-icloud-keychain.json")).unwrap())
         .unwrap()
 }
 
 /// What a put carries for `value`: a salt, fixed here, then the value.
-pub fn salted(value: &[u8]) -> Vec<u8> {
+pub(crate) fn salted(value: &[u8]) -> Vec<u8> {
     [[0x5a; alpha_core::SECRET_SALT_LEN].as_slice(), value].concat()
 }
 
-pub fn put_payload(name: &str, app_ids: &[AppId], value: &[u8], issued_at: SystemTime) -> Value {
+pub(crate) fn put_payload(
+    name: &str,
+    app_ids: &[AppId],
+    value: &[u8],
+    issued_at: SystemTime,
+) -> Value {
     json!({ "name": name, "app_ids": app_ids,
             "content_sha256": format!("sha256:{}", hex::encode(Sha256::digest(salted(value)))),
             "issued_at": rfc3339(issued_at) })
 }
 
 /// The unsigned put-Revision payload of `manifest/01-canonical` and its `expected.json`.
-pub fn canonical_compose() -> (Value, Value) {
+pub(crate) fn canonical_compose() -> (Value, Value) {
     let dir = testdata().join("manifest/01-canonical");
     let compose = fs::read_to_string(dir.join("app-compose.json")).unwrap();
     let expected: Value =
@@ -619,18 +642,18 @@ pub fn canonical_compose() -> (Value, Value) {
 }
 
 /// A software authenticator on the captured origin, for calls the device vector cannot sign.
-pub struct Passkey {
+pub(crate) struct Passkey {
     key: p256::ecdsa::SigningKey,
 }
 
 impl Passkey {
-    pub fn new(seed: u8) -> Self {
+    pub(crate) fn new(seed: u8) -> Self {
         Self {
             key: p256::ecdsa::SigningKey::from_bytes((&[seed; 32]).into()).unwrap(),
         }
     }
 
-    pub fn spki(&self) -> Vec<u8> {
+    pub(crate) fn spki(&self) -> Vec<u8> {
         use p256::pkcs8::EncodePublicKey;
         self.key
             .verifying_key()
@@ -640,11 +663,11 @@ impl Passkey {
             .to_vec()
     }
 
-    pub fn spki_b64(&self) -> String {
+    pub(crate) fn spki_b64(&self) -> String {
         b64(&self.spki())
     }
 
-    pub fn signature(&self, ctx: &str, payload: &Value, key_id: Option<KeyId>) -> Value {
+    pub(crate) fn signature(&self, ctx: &str, payload: &Value, key_id: Option<KeyId>) -> Value {
         use p256::ecdsa::signature::Signer as _;
         let v = webauthn_vector();
         let digest = alpha_core::signing_digest(ctx, payload).unwrap();
@@ -678,13 +701,13 @@ impl Passkey {
         object
     }
 
-    pub fn signed(&self, ctx: &str, payload: Value, key_id: Option<KeyId>) -> Value {
+    pub(crate) fn signed(&self, ctx: &str, payload: Value, key_id: Option<KeyId>) -> Value {
         let signature = self.signature(ctx, &payload, key_id);
         json!({ "payload": payload, "signature": signature })
     }
 
     /// This passkey's self-signed claim of `org` as its root key.
-    pub fn claim(&self, org: OrgId, now: SystemTime) -> Value {
+    pub(crate) fn claim(&self, org: OrgId, now: SystemTime) -> Value {
         self.signed(
             context::ORG_ROOT_KEY,
             json!({ "org_id": org, "principal_id": PrincipalId::mint(),
@@ -696,32 +719,32 @@ impl Passkey {
 }
 
 /// The App `k3-app.toml` names in its `[data]`.
-pub fn kata_app() -> AppId {
+pub(crate) fn kata_app() -> AppId {
     "0199e000-0000-7000-8000-00000000a11d".parse().unwrap()
 }
 
-pub fn code(reply: &Value) -> &str {
+pub(crate) fn code(reply: &Value) -> &str {
     reply["error"]["code"].as_str().unwrap_or("")
 }
 
 /// A CA issuing Instance leaves, and the copies that serve them.
-pub struct Ca {
+pub(crate) struct Ca {
     key_der: Vec<u8>,
     cert: Vec<u8>,
 }
 
 impl Ca {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let (key_der, cert) = certs::new_ca(SystemTime::now()).unwrap();
         Self { key_der, cert }
     }
 
-    pub fn pem(&self) -> String {
+    pub(crate) fn pem(&self) -> String {
         pem::encode(&pem::Pem::new("CERTIFICATE", self.cert.clone()))
     }
 
     /// A listener presenting a one-hour Instance leaf of `app` for `hash` issued by this CA.
-    pub async fn instance_serving(
+    pub(crate) async fn instance_serving(
         &self,
         app: AppId,
         hash: ComposeHash,
@@ -753,7 +776,7 @@ impl Ca {
                 router,
                 std::future::pending::<()>(),
             )
-            .await
+            .await;
         });
         url
     }

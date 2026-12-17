@@ -68,11 +68,11 @@ async fn run() -> Result<(), &'static str> {
     )
     .map_err(|_| "node")?;
     platform::start(&node).await;
-    tokio::spawn(platform::run(node.clone()));
+    tokio::spawn(platform::run(Arc::clone(&node)));
     start_phase(&node).await;
 
     let listener = TcpListener::bind(LISTEN).await.map_err(|_| "bind")?;
-    let (app, metrics) = alpha_client::metrics::serve(alpha_kms::router(node.clone()))
+    let (app, metrics) = alpha_client::metrics::serve(alpha_kms::router(Arc::clone(&node)))
         .await
         .map_err(|_| "metrics")?;
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
@@ -83,7 +83,7 @@ async fn run() -> Result<(), &'static str> {
             _ = tokio::signal::ctrl_c() => {}
         }
     };
-    let config = server_config(node.server_cert.clone()).map_err(|_| "tls")?;
+    let config = server_config(Arc::clone(&node.server_cert)).map_err(|_| "tls")?;
     tokio::select! {
         () = alpha_client::tls::serve(listener, config, app, shutdown) => Ok(()),
         stopped = metrics => {

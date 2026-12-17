@@ -169,7 +169,7 @@ fn wrong_evidence_format_is_unknown() {
 #[test]
 fn expired_collateral_fails() {
     let case = Case::load("01-instance");
-    let ten_years = Duration::from_secs(10 * 365 * 86400);
+    let ten_years = Duration::from_hours(87_600);
     let error = case
         .run_with(&case.evidence(), case.now() + ten_years)
         .err()

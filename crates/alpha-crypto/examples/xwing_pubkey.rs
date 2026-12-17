@@ -1,4 +1,8 @@
-//! cargo run -p alpha-crypto --example xwing_pubkey -- <32-byte seed hex>  → the 1216-byte public key, hex
+//! Prints the 1216-byte public key as hex:
+//!
+//! ```sh
+//! cargo run -p alpha-crypto --example xwing_pubkey -- <32-byte seed hex>
+//! ```
 
 fn main() -> Result<(), String> {
     let seed = std::env::args()

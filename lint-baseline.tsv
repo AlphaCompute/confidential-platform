@@ -10,10 +10,9 @@ clippy	borrow_as_ptr	4
 clippy	case_sensitive_file_extension_comparisons	1
 clippy	cast_possible_truncation	17
 clippy	cast_sign_loss	3
-clippy	clone_on_ref_ptr	96
-clippy	default_trait_access	17
-clippy	doc_markdown	60
-clippy	duration_suboptimal_units	69
+clippy	clone_on_ref_ptr	3
+clippy	default_trait_access	2
+clippy	doc_markdown	40
 clippy	enum_glob_use	3
 clippy	float_arithmetic	2
 clippy	format_collect	6
@@ -37,7 +36,7 @@ clippy	print_stderr	5
 clippy	print_stdout	5
 clippy	redundant_closure_for_method_calls	7
 clippy	self_named_module_files	3
-clippy	semicolon_if_nothing_returned	16
+clippy	semicolon_if_nothing_returned	8
 clippy	similar_names	8
 clippy	single_char_pattern	1
 clippy	single_match_else	5
@@ -69,7 +68,6 @@ korsai	unwired-code	11
 rust	comments	472
 rust	suppressions	37
 rustc	missing_debug_implementations	41
-rustc	unreachable_pub	221
 rustc	unused_qualifications	14
 zizmor	artipacked	5
 zizmor	dangerous-triggers	1

@@ -242,7 +242,7 @@ async fn a_kata_pod_gets_a_leaf_naming_the_revision_in_its_mrconfigid() {
         use p256::pkcs8::EncodePrivateKey;
         p256::SecretKey::from_bytes(&[0x4b; 32].into())
             .unwrap()
-            .to_pkcs8_pem(Default::default())
+            .to_pkcs8_pem(p256::pkcs8::LineEnding::default())
             .unwrap()
     };
     let pod = client_with(&format!(

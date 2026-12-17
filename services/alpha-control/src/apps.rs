@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use crate::{AppState, Caller, Error, audit};
 
-pub async fn put(
+pub(crate) async fn put(
     State(state): State<Arc<AppState>>,
     caller: Caller,
     Path(slug): Path<String>,

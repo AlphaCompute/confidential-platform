@@ -96,13 +96,13 @@ async fn start_kms(
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("https://{}", listener.local_addr().unwrap());
     let (shutdown, stopped) = oneshot::channel::<()>();
-    let app = alpha_kms::router(node.clone());
-    let tls = alpha_kms::tls::server_config(node.server_cert.clone()).unwrap();
+    let app = alpha_kms::router(Arc::clone(&node));
+    let tls = alpha_kms::tls::server_config(Arc::clone(&node.server_cert)).unwrap();
     tokio::spawn(async move {
         alpha_client::tls::serve(listener, tls, app, async {
             let _ = stopped.await;
         })
-        .await
+        .await;
     });
     let identity = alpha_cli::node::NodeIdentity {
         runtime_spki: node.runtime_spki.clone(),
@@ -187,9 +187,9 @@ impl Api {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}/platform.json", listener.local_addr().unwrap());
         let base = format!("http://{}", listener.local_addr().unwrap());
-        let document = served.clone();
+        let document = Arc::clone(&served);
         let claims = Arc::new(Mutex::new(json!({})));
-        let id_claims = claims.clone();
+        let id_claims = Arc::clone(&claims);
         // A public client: the code is redeemed with its PKCE verifier and no secret.
         let token = move |form: String| async move {
             let expected = [
@@ -238,7 +238,7 @@ impl Api {
             release_keys: release.verifying_key().into(),
             kms_endpoints: kms.iter().map(|(url, _)| url.clone()).collect(),
             signer_url: "https://sign.example".into(),
-            code_lookups: Default::default(),
+            code_lookups: alpha_control::Limiter::default(),
             oidc: Oidc {
                 issuer: ISSUER.into(),
                 token_endpoint: format!("{base}/token"),

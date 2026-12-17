@@ -19,11 +19,11 @@ use crate::{AppState, Caller, Error, audit, platform, stale, tickets};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct NewRevision {
+pub(crate) struct NewRevision {
     pub catalog: CatalogFile,
 }
 
-pub async fn create(
+pub(crate) async fn create(
     State(state): State<Arc<AppState>>,
     caller: Caller,
     Path(slug): Path<String>,
@@ -155,7 +155,7 @@ pub async fn create(
     ))
 }
 
-pub async fn get(
+pub(crate) async fn get(
     State(state): State<Arc<AppState>>,
     caller: Caller,
     Path((slug, hash)): Path<(String, String)>,
@@ -188,7 +188,7 @@ pub async fn get(
 
 /// `POST /v1/apps/{slug}/revisions/{hash}/revoke`: opens a `revoke` ticket. Only a roster key can
 /// revoke, so the ticket carries the request to the signer page.
-pub async fn revoke(
+pub(crate) async fn revoke(
     State(state): State<Arc<AppState>>,
     caller: Caller,
     Path((slug, hash)): Path<(String, String)>,

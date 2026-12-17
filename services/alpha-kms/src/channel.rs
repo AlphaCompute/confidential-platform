@@ -17,7 +17,7 @@ use crate::error::ApiError;
 use crate::keys::hkdf;
 use crate::{Node, certs, later};
 
-pub(crate) const TICKET_TTL: Duration = Duration::from_secs(600);
+pub(crate) const TICKET_TTL: Duration = Duration::from_mins(10);
 
 const TICKET_LABEL: &[u8] = b"alphacompute-kms/channel-ticket/v1";
 

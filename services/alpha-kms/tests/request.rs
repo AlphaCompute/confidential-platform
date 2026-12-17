@@ -30,7 +30,7 @@ type Seen = Arc<Mutex<Vec<String>>>;
 /// A copy of `app` at `hash` whose one route records what it receives.
 async fn copy(ca: &Ca, app: AppId, hash: ComposeHash) -> (String, Seen) {
     let seen = Seen::default();
-    let recorded = seen.clone();
+    let recorded = Arc::clone(&seen);
     let router = axum::Router::new().route(
         "/admin/capacity",
         put(move |headers: HeaderMap, body: String| async move {

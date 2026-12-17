@@ -47,16 +47,16 @@ use zeroize::Zeroizing;
 
 pub use alpha_client::runtime::{PROBE_PORT, SOCKET_PATH, TLS_PORT};
 
-pub(crate) const RENEW_BEFORE: Duration = Duration::from_secs(600);
+pub(crate) const RENEW_BEFORE: Duration = Duration::from_mins(10);
 const RETRY_AFTER: Duration = Duration::from_secs(30);
 /// A quote request lost by the host's quote service never completes; without a bound, the
 /// leaf would expire with no further attempt. Every KMS request has its own bound.
-const QUOTE_TIMEOUT: Duration = Duration::from_secs(60);
+const QUOTE_TIMEOUT: Duration = Duration::from_mins(1);
 const FIRST_RETRY: Duration = Duration::from_secs(2);
 /// With every file written a pass hits the leaf's cache, so it costs nothing until a renewal. Each
 /// missing Secret is a denied `secret.get` audit row on the KMS, so its backoff stops here and a
 /// Secret never set costs one row a minute.
-const SECRETS_POLL: Duration = Duration::from_secs(60);
+const SECRETS_POLL: Duration = Duration::from_mins(1);
 
 /// Intel signs the collateral, so its source does not matter; Intel's own PCS answers without a
 /// key.
@@ -695,7 +695,7 @@ impl Runtime {
         *self.attest_error.lock() = None;
         attested.attestation = self.attestation(evidence, nonce).await;
         let attested = Arc::new(attested);
-        *self.attested.write() = Some(attested.clone());
+        *self.attested.write() = Some(Arc::clone(&attested));
         Ok(attested)
     }
 
@@ -708,12 +708,12 @@ impl Runtime {
             self.config.kms_endpoints.clone(),
             pin.clone(),
             None,
-            self.time.clone(),
+            Arc::clone(&self.time),
         )?;
         let (reply, evidence, nonce) = kms
             .attest(&self.spki, async |nonce| {
                 let report_data = alpha_attest::report_data(&self.spki, &nonce, None);
-                let source = self.evidence.clone();
+                let source = Arc::clone(&self.evidence);
                 let quote = tokio::task::spawn_blocking(move || source(&report_data));
                 tokio::time::timeout(QUOTE_TIMEOUT, quote)
                     .await
@@ -833,7 +833,7 @@ impl Runtime {
                 chain: chain.clone(),
                 pkcs8: self.pkcs8.to_vec(),
             }),
-            self.time.clone(),
+            Arc::clone(&self.time),
         )?;
         Ok(Attested {
             identity,
@@ -1302,11 +1302,11 @@ mod tests {
 
     #[test]
     fn renewal_is_ten_minutes_before_not_after_and_immediate_afterwards() {
-        let t0 = UNIX_EPOCH + Duration::from_secs(1_800_000_000);
-        let not_after = t0 + Duration::from_secs(3600);
-        assert_eq!(renewal_delay(not_after, t0), Duration::from_secs(3000));
+        let t0 = UNIX_EPOCH + Duration::from_hours(500_000);
+        let not_after = t0 + Duration::from_hours(1);
+        assert_eq!(renewal_delay(not_after, t0), Duration::from_mins(50));
         assert_eq!(
-            renewal_delay(not_after, t0 + Duration::from_secs(3000)),
+            renewal_delay(not_after, t0 + Duration::from_mins(50)),
             Duration::ZERO
         );
         assert_eq!(
@@ -1314,7 +1314,7 @@ mod tests {
             Duration::ZERO
         );
         assert_eq!(
-            renewal_delay(not_after, t0 + Duration::from_secs(7200)),
+            renewal_delay(not_after, t0 + Duration::from_hours(2)),
             Duration::ZERO
         );
     }

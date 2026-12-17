@@ -10,7 +10,7 @@ use serde_json::json;
 use crate::error::ApiError;
 use crate::{Node, audit};
 
-pub(crate) const RELOAD_EVERY: Duration = Duration::from_secs(300);
+pub(crate) const RELOAD_EVERY: Duration = Duration::from_mins(5);
 
 use alpha_client::platform::SignedDocument;
 
@@ -207,7 +207,7 @@ mod tests {
 
         let started = tokio::time::Instant::now();
         start(&node).await;
-        assert!(started.elapsed() < Duration::from_secs(120));
+        assert!(started.elapsed() < Duration::from_mins(2));
 
         let (ca_key_der, ca_cert_der) = certs::new_ca(node.now()).unwrap();
         node.start_serving(Intermediates {
@@ -217,7 +217,7 @@ mod tests {
         })
         .unwrap();
         let leaf = node.server_cert.leaf_der().unwrap();
-        tokio::spawn(run(node.clone()));
+        tokio::spawn(run(Arc::clone(&node)));
         tokio::time::sleep(RELOAD_EVERY + Duration::from_secs(1)).await;
         assert_ne!(node.server_cert.leaf_der().unwrap(), leaf);
     }

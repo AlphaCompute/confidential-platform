@@ -24,7 +24,7 @@ pub fn jcs(document: &Value) -> serde_json::Result<Vec<u8>> {
     serde_json_canonicalizer::to_vec(document)
 }
 
-/// Parses JSON, refusing a repeated object key at any depth: serde_json keeps the last value
+/// Parses JSON, refusing a repeated object key at any depth: `serde_json` keeps the last value
 /// while other canonicalizers refuse the document, and the bytes a party hashes must mean one
 /// document to everyone.
 pub fn parse(bytes: &[u8]) -> serde_json::Result<Value> {

@@ -436,7 +436,7 @@ impl TryFrom<JoinReply> for Joined {
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Covers the slowest route: appraising evidence fetches PCS collateral through a PCCS whose
 /// cache may be cold, and a sealed node generates a quote to answer the evidence route.
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
+const REQUEST_TIMEOUT: Duration = Duration::from_mins(1);
 /// A KMS reply: the largest are a Kata node's evidence, which carries init-data of up to
 /// 1 MiB in base64, and a Secret, whose value came in under the KMS's 2 MiB request limit.
 const REPLY_CAP: usize = 4 << 20;

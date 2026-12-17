@@ -105,7 +105,7 @@ async fn a_dead_slack_refresh_token_inside_http_200_marks_the_connection_dead() 
         f.refresh_reply = Some((
             StatusCode::OK,
             json!({ "ok": false, "error": "invalid_refresh_token" }),
-        ))
+        ));
     });
     let reply = h.proxy(&read(id, HISTORY)).await;
     assert_eq!(reply.status, StatusCode::CONFLICT);

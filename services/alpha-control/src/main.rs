@@ -149,7 +149,7 @@ async fn run() -> Result<(), Error> {
         kms_endpoints,
         signer_url,
         oidc,
-        code_lookups: Default::default(),
+        code_lookups: alpha_control::Limiter::default(),
     });
 
     let bind = |port: u16| async move {
@@ -158,14 +158,14 @@ async fn run() -> Result<(), Error> {
             .map_err(|e| Error::internal(format!("bind :{port}: {e}")))
     };
     let probe_listener = bind(PROBE_PORT).await?;
-    let probes = serve_probes(probe_listener, probes(state.clone()));
+    let probes = serve_probes(probe_listener, probes(Arc::clone(&state)));
 
     // ponytail: one replica. The challenge lives in this process, so the CA's validation can reach
     // a second replica that lacks it; the upgrade is one replica that orders and the others that
     // find its certificate in CT.
     let edge = Arc::new(Edge::default());
     tokio::spawn(acme::issue_forever(
-        edge.clone(),
+        Arc::clone(&edge),
         public_name.clone(),
         acme_key,
     ));

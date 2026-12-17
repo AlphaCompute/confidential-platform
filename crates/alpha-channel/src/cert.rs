@@ -125,7 +125,7 @@ pub struct LeafAppraisal {
 }
 
 impl LeafAppraisal {
-    /// The extension value: a DER UTF8String with the JCS form of the object.
+    /// The extension value: a DER `UTF8String` with the JCS form of the object.
     pub fn to_der(&self) -> Result<Vec<u8>, Error> {
         use x509_parser::asn1_rs::ToDer;
         let json = serde_json::to_value(self).map_err(|e| Error::Malformed(e.to_string()))?;

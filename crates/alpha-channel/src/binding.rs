@@ -23,7 +23,7 @@ const CONTEXT: &[u8] = b"alphacompute/edge-binding/v1\n";
 /// The same for the answer to a verifier's challenge.
 const ANSWER_CONTEXT: &[u8] = b"alphacompute/edge-answer/v1\n";
 
-/// The Instance serves `name` with the key whose SubjectPublicKeyInfo hashes to `spki_sha256`
+/// The Instance serves `name` with the key whose `SubjectPublicKeyInfo` hashes to `spki_sha256`
 /// until `not_after`.
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -88,7 +88,7 @@ impl SignedBinding {
         Ok(())
     }
 
-    /// Refused unless the key whose SubjectPublicKeyInfo is `spki` answered `challenge` on this
+    /// Refused unless the key whose `SubjectPublicKeyInfo` is `spki` answered `challenge` on this
     /// binding's statement.
     pub(crate) fn check_answer(&self, spki: &[u8], challenge: &[u8; 32]) -> Result<(), Error> {
         let key = VerifyingKey::from_public_key_der(spki)
@@ -286,7 +286,7 @@ mod tests {
             refused(&other_key, NAME, &served, &id.ca),
             "foreign_certificate"
         );
-        let later = SystemTime::UNIX_EPOCH + Duration::from_secs(4_102_444_800);
+        let later = SystemTime::UNIX_EPOCH + Duration::from_hours(1_139_568);
         assert_eq!(
             verify(&signed, NAME, &served, &id.ca, later)
                 .unwrap_err()

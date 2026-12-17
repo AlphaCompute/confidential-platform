@@ -250,7 +250,7 @@ fn init_data(
 }
 
 /// One certificate as Cert Spotter's issuances API lists it; `pubkey_sha256` is the hex SHA-256
-/// of its SubjectPublicKeyInfo.
+/// of its `SubjectPublicKeyInfo`.
 #[derive(Deserialize)]
 struct Issuance {
     id: String,
@@ -492,7 +492,7 @@ mod tests {
 
     #[test]
     fn every_current_logged_certificate_must_hold_the_bound_key() {
-        let now = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_800_000_000);
+        let now = SystemTime::UNIX_EPOCH + std::time::Duration::from_hours(500_000);
         let issuance = |id: &str, names: &[&str], key: &str, not_after: &str| json!({ "id": id, "dns_names": names, "pubkey_sha256": key, "not_before": "2000-01-01T00:00:00Z", "not_after": not_after });
         let ours = "aa".repeat(32);
         let list = |entries: Vec<Value>| Value::Array(entries).to_string();

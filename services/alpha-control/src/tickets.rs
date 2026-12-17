@@ -22,7 +22,7 @@ use crate::{AppState, Caller, Error, audit};
 const CROCKFORD: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
 /// Opens a ticket and answers it and its 8-character code.
-pub async fn open(
+pub(crate) async fn open(
     tx: &mut Transaction<'_, Postgres>,
     kind: &str,
     org_id: Uuid,
@@ -56,7 +56,7 @@ pub async fn open(
 }
 
 /// `POST /v1/orgs/{org}/tickets`: a `claim` ticket, sent to the owner out of band.
-pub async fn claim(
+pub(crate) async fn claim(
     State(state): State<Arc<AppState>>,
     caller: Caller,
     Path(org_id): Path<Uuid>,
@@ -115,7 +115,7 @@ pub(crate) fn hash(bytes: Option<&[u8]>) -> Option<ComposeHash> {
 }
 
 /// `GET /v1/tickets/{ticket}`, in the shapes the signer page reads.
-pub async fn read(
+pub(crate) async fn read(
     State(state): State<Arc<AppState>>,
     Path(ticket): Path<String>,
 ) -> Result<Json<Value>, Error> {
@@ -177,7 +177,7 @@ pub async fn read(
 }
 
 /// `GET /v1/tickets/by-code/{code}`: the ticket behind a code typed on the page.
-pub async fn by_code(
+pub(crate) async fn by_code(
     State(state): State<Arc<AppState>>,
     Path(code): Path<String>,
 ) -> Result<Json<Value>, Error> {
@@ -238,7 +238,7 @@ pub(crate) async fn usable(
     }
 }
 
-pub async fn decline(
+pub(crate) async fn decline(
     State(state): State<Arc<AppState>>,
     Path(ticket): Path<String>,
 ) -> Result<Json<Value>, Error> {
@@ -267,7 +267,7 @@ pub async fn decline(
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct SessionRequest {
+pub(crate) struct SessionRequest {
     code: String,
     code_verifier: String,
     redirect_uri: String,
@@ -354,7 +354,7 @@ async fn redeem(state: &AppState, request: &SessionRequest) -> Result<Claims, Er
 
 /// `POST /v1/tickets/{ticket}/session`: binds the owner's sign-in to an unrooted Organization's
 /// `claim` ticket. A later sign-in replaces its session.
-pub async fn session(
+pub(crate) async fn session(
     State(state): State<Arc<AppState>>,
     Path(ticket): Path<String>,
     body: Result<Json<SessionRequest>, JsonRejection>,

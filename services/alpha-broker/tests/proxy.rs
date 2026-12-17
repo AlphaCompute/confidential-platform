@@ -500,7 +500,7 @@ async fn an_expired_grant_is_refused() {
         &member(),
         &h.aud,
         &[id],
-        now - Duration::from_secs(1200),
+        now - Duration::from_mins(20),
         now - Duration::from_secs(1),
     );
     refused(
@@ -517,7 +517,7 @@ async fn a_grant_longer_than_twelve_hours_issued_ahead_or_ending_before_issue_is
     let Some(h) = harness().await else { return };
     let (id, _) = h.connected().await;
     let now = SystemTime::now();
-    let twelve_hours = Duration::from_secs(12 * 3600);
+    let twelve_hours = Duration::from_hours(12);
     let overlong = grant_at(
         &member(),
         &h.aud,
@@ -525,13 +525,13 @@ async fn a_grant_longer_than_twelve_hours_issued_ahead_or_ending_before_issue_is
         now,
         now + twelve_hours + Duration::from_secs(1),
     );
-    let ahead = now + Duration::from_secs(120);
+    let ahead = now + Duration::from_mins(2);
     let early = grant_at(
         &member(),
         &h.aud,
         &[id],
         ahead,
-        ahead + Duration::from_secs(600),
+        ahead + Duration::from_mins(10),
     );
     let backwards = grant_at(
         &member(),

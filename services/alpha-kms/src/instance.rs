@@ -34,7 +34,7 @@ use alpha_client::log::rfc3339;
 
 use crate::{Node, certs};
 
-pub(crate) const NONCE_MAX_AGE: Duration = Duration::from_secs(300);
+pub(crate) const NONCE_MAX_AGE: Duration = Duration::from_mins(5);
 
 pub(crate) fn unix(now: SystemTime) -> u64 {
     now.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
@@ -574,7 +574,7 @@ mod tests {
     #[test]
     fn nonce_is_hmac_bound_and_expires() {
         let key = [4u8; 32];
-        let t0 = UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+        let t0 = UNIX_EPOCH + Duration::from_hours(500_000);
         let nonce = mint_nonce(&key, t0).unwrap();
         assert!(check_nonce(&key, &nonce, t0).is_ok());
         assert!(check_nonce(&key, &nonce, t0 + Duration::from_secs(299)).is_ok());

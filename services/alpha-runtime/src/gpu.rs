@@ -179,7 +179,7 @@ mod tests {
         };
         let expected = bind_gpus(&alpha_attest::report_data(spki, &nonce, None), &kata.gpu);
         assert_eq!(quoted.get(), expected);
-        let now = UNIX_EPOCH + Duration::from_secs(1_791_849_600);
+        let now = UNIX_EPOCH + Duration::from_hours(497_736);
         assert_eq!(
             appraise_kata_gpus(&gpu_class(device.root_sha256), &expected, &kata.gpu, now).unwrap(),
             ["01020304"]

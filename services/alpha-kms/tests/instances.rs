@@ -38,10 +38,10 @@ type Seen = Arc<Mutex<Vec<String>>>;
 /// shroud-go's instance routes: a list holding `copy`, and `copy` as the answer to anything else.
 async fn shroud(copy: Value) -> (Shroud, Seen) {
     let seen = Seen::default();
-    let recorded = seen.clone();
+    let recorded = Arc::clone(&seen);
     let app = axum::Router::new().fallback(
         move |method: Method, uri: Uri, headers: HeaderMap, body: String| {
-            let (seen, copy) = (recorded.clone(), copy.clone());
+            let (seen, copy) = (Arc::clone(&recorded), copy.clone());
             async move {
                 let auth = headers
                     .get("authorization")

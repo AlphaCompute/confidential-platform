@@ -114,7 +114,7 @@ impl ClientCertVerifier for AcceptAnyClient {
 
 pub fn server_config(server_cert: Arc<ServerCert>) -> Result<Arc<ServerConfig>, ApiError> {
     let provider = provider();
-    let mut config = ServerConfig::builder_with_provider(provider.clone())
+    let mut config = ServerConfig::builder_with_provider(Arc::clone(&provider))
         .with_protocol_versions(&[&rustls::version::TLS13])
         .map_err(|e| ApiError::internal(format!("tls: {e}")))?
         .with_client_cert_verifier(Arc::new(AcceptAnyClient(provider)))

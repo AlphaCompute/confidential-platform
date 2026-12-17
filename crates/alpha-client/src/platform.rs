@@ -74,7 +74,7 @@ mod tests {
     #[test]
     fn verify_parses_the_full_document_after_the_signature() {
         let key = SigningKey::from_bytes(&[5u8; 32]);
-        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+        let now = SystemTime::UNIX_EPOCH + Duration::from_hours(500_000);
         let document = json!({
             "version": 3, "issued_at": "2026-09-14T00:00:00Z",
             "policy": { "tcb_statuses": ["UpToDate"], "tolerated_advisories": [] },
@@ -103,7 +103,7 @@ mod tests {
     #[test]
     fn verify_carries_signer_and_catalog_key_into_the_full_document() {
         let key = SigningKey::from_bytes(&[5u8; 32]);
-        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+        let now = SystemTime::UNIX_EPOCH + Duration::from_hours(500_000);
         let mut document = json!({
             "version": 3, "issued_at": "2026-09-14T00:00:00Z",
             "policy": { "tcb_statuses": ["UpToDate"], "tolerated_advisories": [] },

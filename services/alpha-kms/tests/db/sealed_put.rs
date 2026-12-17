@@ -63,7 +63,7 @@ async fn a_sealed_put_with_a_tampered_frame_or_ticket_is_malformed_and_stores_no
             &[9u8; 32],
             &channel,
             &[0u8; 32],
-            h.now() + Duration::from_secs(600)
+            h.now() + Duration::from_mins(10)
         )
         .unwrap()
     );
@@ -103,16 +103,15 @@ async fn a_sealed_put_with_a_tampered_frame_or_ticket_is_malformed_and_stores_no
 #[tokio::test]
 async fn a_sealed_put_after_its_ticket_expires_is_refused() {
     let start = captured_at(KEYED);
-    let clock = std::sync::Arc::new(std::sync::Mutex::new(start));
-    let shared = clock.clone();
-    let Some(h) = harness_with_clock(std::sync::Arc::new(move || *shared.lock().unwrap())).await
-    else {
+    let clock = Arc::new(std::sync::Mutex::new(start));
+    let shared = Arc::clone(&clock);
+    let Some(h) = harness_with_clock(Arc::new(move || *shared.lock().unwrap())).await else {
         return;
     };
     let admin = h.register_key(&h.root, 83).await;
     let app = AppId::mint();
     h.insert_capture_revision(app, &admin).await;
-    let later = start + Duration::from_secs(11 * 60);
+    let later = start + Duration::from_mins(11);
     let body = h
         .sealed_body("expiring", &[app], b"value", later, &admin)
         .await;

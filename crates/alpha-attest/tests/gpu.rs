@@ -64,7 +64,7 @@ fn nonce(name: &str) -> [u8; 32] {
 
 /// 2026-10-13, the day of the capture.
 fn now() -> SystemTime {
-    UNIX_EPOCH + Duration::from_secs(1_791_849_600)
+    UNIX_EPOCH + Duration::from_hours(497_736)
 }
 
 #[test]
@@ -295,9 +295,9 @@ fn kata_classes_take_gpu_evidence_only_as_pinned() {
     assert!(err.to_string().contains("requires GPU evidence"), "{err}");
 }
 
-/// `g1b`'s evidence re-signed by a leaf under a root of our own, whose TcbInfo is the real
+/// `g1b`'s evidence re-signed by a leaf under a root of our own, whose `TcbInfo` is the real
 /// leaf's with `flags` as its operational flags, and which also carries what `extra` makes of
-/// the issuer's SubjectPublicKeyInfo.
+/// the issuer's `SubjectPublicKeyInfo`.
 fn resigned(
     flags: [u8; 4],
     extra: impl FnOnce(&[u8]) -> Vec<CustomExtension>,
@@ -447,7 +447,7 @@ fn a_hopper_is_measured_against_its_rims_and_protected_pcie_needs_the_opt_in() {
     let driver = read("NV_GPU_DRIVER_GH100_595.58.03.xml");
     let vbios = read("NV_GPU_VBIOS_G520_0280_895_9600D90002.xml");
     // 2026-11-20, the day of the capture.
-    let now = UNIX_EPOCH + Duration::from_secs(1_795_132_800);
+    let now = UNIX_EPOCH + Duration::from_hours(498_648);
 
     let err = gpu_reference(&evidence, &driver, &vbios, now, false).unwrap_err();
     assert!(
@@ -475,21 +475,21 @@ fn reference_values_come_from_the_signed_rims() {
     let driver = read("NV_GPU_CC_DRIVER_GB110_595.91.07.xml");
     let vbios = read("NV_GPU_VBIOS_G540_0216_887_97107E0003.xml");
     // 2026-10-16, the day of the capture.
-    let now = UNIX_EPOCH + Duration::from_secs(1_792_108_800);
+    let now = UNIX_EPOCH + Duration::from_hours(497_808);
     let expected: GpuReference = serde_json::from_slice(&read("gpu-reference.json")).unwrap();
     let (reference, signers) = gpu_reference(&evidence, &driver, &vbios, now, false).unwrap();
     assert_eq!(reference, expected);
 
     // NVIDIA's answers for the four signers, captured 2026-10-19 10:06 UTC for this nonce.
     let nonce = [0x5a; 32];
-    let answered = UNIX_EPOCH + Duration::from_secs(1_792_411_200);
+    let answered = UNIX_EPOCH + Duration::from_hours(497_892);
     let responses = ["driver-rim-signer", "rim-l3", "rim-ca", "vbios-rim-signer"]
         .map(|name| read(&format!("ocsp/{name}.der")));
     assert_eq!(signers.len(), responses.len());
     for (signer, response) in signers.iter().zip(&responses) {
         signer.check(response, &nonce, answered).unwrap();
     }
-    let day_later = answered + Duration::from_secs(86_400);
+    let day_later = answered + Duration::from_hours(24);
     for (response, nonce, now, fragment) in [
         (
             &responses[0],
@@ -542,7 +542,7 @@ fn device_certificates_are_asked_about_from_the_boot_rom_up() {
     };
     let queries = device_ocsp_queries(&[gpu.clone(), gpu]).unwrap();
     // NVIDIA's answers, captured 2026-10-19 10:07 UTC for the nonce of 32 bytes 0x5a.
-    let answered = UNIX_EPOCH + Duration::from_secs(1_792_411_200);
+    let answered = UNIX_EPOCH + Duration::from_hours(497_892);
     let responses = ["brom", "provisioner-ica", "identity"];
     assert_eq!(queries.len(), responses.len());
     for (query, name) in queries.iter().zip(responses) {

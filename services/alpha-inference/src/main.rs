@@ -80,13 +80,10 @@ async fn run() -> Result<(), Error> {
 
     let secrets = read_secrets(runtime, config.external.is_some()).await?;
     let upstream = Upstream::new(&config)?;
-    let own = own::servers(
-        &config.own,
-        instance.kms_ca(),
-        instance.cert().clone(),
-        COMPLETION_TIMEOUT,
-    )?;
-    let org_clients = org_models::Clients::new(instance.kms_ca().clone(), instance.cert().clone());
+    let cert = Arc::clone(instance.cert());
+    let own_cert = Arc::clone(&cert);
+    let own = own::servers(&config.own, instance.kms_ca(), own_cert, COMPLETION_TIMEOUT)?;
+    let org_clients = org_models::Clients::new(instance.kms_ca().clone(), cert);
     let state = Arc::new(AppState {
         config,
         secrets: parking_lot::RwLock::new(secrets),
@@ -95,10 +92,10 @@ async fn run() -> Result<(), Error> {
         org_clients,
         pool,
         keys_key,
-        usage_tasks: Default::default(),
-        app_slots: Default::default(),
+        usage_tasks: tokio_util::task::TaskTracker::default(),
+        app_slots: parking_lot::Mutex::default(),
     });
-    let (app, metrics) = alpha_client::metrics::serve(router(state.clone()))
+    let (app, metrics) = alpha_client::metrics::serve(router(Arc::clone(&state)))
         .await
         .map_err(|e| Error::internal(format!("metrics: {e}")))?;
 
